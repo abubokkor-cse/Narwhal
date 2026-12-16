@@ -83,7 +83,7 @@ into `runtime.context_length` of every engine as a number:
 | `TRANSFER_DEVICES` | `[]`. The verbs device of the HCA for `ucx_rdma`, when discovery finds one | All | JSON array that becomes `transfer.devices`. |
 | `MODEL_CONFIG_SHA256` | Unset | All | SHA-256 that `config.json` of the checkpoint must have. Discovery fails when the digest differs. |
 
-The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
+The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU. `narwhal deploy plan` refuses engines of different GPU counts or tensor-parallel sizes.
 
 Discovery adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. From SGLang 0.5.23, it adds `--decode-attention-backend flashinfer`. From 1.0.0, it sets `--prefill-attention-backend` to `trtllm_mha` on [Blackwell GPUs](../../integrations/sglang.md#attention-backends-and-page-size), or `flashinfer` elsewhere and at `BLOCK_SIZE` 1. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
