@@ -939,7 +939,7 @@ async def test_decode_leg_waits_for_lent_prefill(
         app.state.router.monitor.dispatched("d0", lent)
     if reply == "late":
         late = asyncio.Event()
-        asyncio.get_running_loop().call_later(0.15, late.set)
+        asyncio.get_running_loop().call_later(0.6, late.set)
         engines.queue("d0", late)
     else:
         engines.queue("d0", reply)
@@ -971,7 +971,7 @@ async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
     status,
     past_limit,
 ):
-    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.4))
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
     client = await connect(app)
     monitor = app.state.router.monitor
     loop = asyncio.get_running_loop()
@@ -986,10 +986,10 @@ async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
     def started(iid, rid, *args, **kwargs):
         # Time the engine's other requests and its late reply from the leg's own start.
         leg_started(iid, rid, *args, **kwargs)
-        # The leg's limit is 0.4 s and its queued wait ends 0.8 s later.
-        loop.call_later(0.6, late.set)
+        # The leg's limit is 0.5 s and its queued wait ends 1.0 s later.
+        loop.call_later(1.0, late.set)
         if busy:
-            for at in (0.1, 0.2, 0.3):
+            for at in (0.1, 0.3, 0.5, 0.7, 0.9):
                 loop.call_later(at, monitor.output_token, "d0", "busy")
         if overtaken:
             loop.call_later(0.1, later_leg_streams)
@@ -1025,9 +1025,9 @@ def _predictive(make_config, **fields):
 @pytest.mark.parametrize(
     ("seat_wait_s", "reply_s", "status"),
     [
-        pytest.param(2.0, 0.15, 200, id="within-the-priced-wait"),
-        pytest.param(0.0, 0.15, 504, id="no-priced-wait"),
-        pytest.param(0.1, 0.4, 504, id="past-the-priced-wait"),
+        pytest.param(2.0, 0.6, 200, id="within-the-priced-wait"),
+        pytest.param(0.0, 0.6, 504, id="no-priced-wait"),
+        pytest.param(0.1, 0.8, 504, id="past-the-priced-wait"),
     ],
 )
 async def test_decode_leg_waits_for_priced_seat(
