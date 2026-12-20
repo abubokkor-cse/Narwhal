@@ -173,8 +173,34 @@ def test_inputs_refuse_a_missing_or_malformed_input_by_name(env, settings, named
             "engine-1 has 2 GPUs at tensor-parallel size 1, and engine-2 has 2 GPUs at "
             "tensor-parallel size 2",
         ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "two"},
+            "engine-1: NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE 'two' must be a whole number of at "
+            "least 1",
+        ),
+        (
+            {"NARWHAL_TENSOR_PARALLEL_SIZE": "0"},
+            "engine-1: NARWHAL_TENSOR_PARALLEL_SIZE '0' must be a whole number of at least 1",
+        ),
+        (
+            {"NARWHAL_TENSOR_PARALLEL_SIZE": ""},
+            "engine-1: NARWHAL_TENSOR_PARALLEL_SIZE '' must be a whole number of at least 1",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_TENSOR_PARALLEL_SIZE": "4"},
+            "engine-1: NARWHAL_TENSOR_PARALLEL_SIZE 4 exceeds the engine's 2 GPUs",
+        ),
     ],
-    ids=["gpus", "gpus-at-one-size", "sizes", "size-of-shared-gpus"],
+    ids=[
+        "gpus",
+        "gpus-at-one-size",
+        "sizes",
+        "size-of-shared-gpus",
+        "non-decimal-tp",
+        "zero-tp",
+        "empty-tp",
+        "tp-exceeds-gpus",
+    ],
 )
 def test_inputs_refuse_engines_of_different_sizes(env, settings, named):
     with pytest.raises(InputError, match=named):

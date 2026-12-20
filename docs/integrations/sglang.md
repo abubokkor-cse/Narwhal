@@ -76,7 +76,7 @@ SGLang uses the concurrent `mooncake` connector: the router places prefill and d
 - **Profiling and calibration defaults**: First-token calibration subtracts a context shortfall of 6 tokens, and `narwhal-profile` defaults to 1 decode repeat unless `spec.profiling.decodeRepeats` overrides it.
 - **Automatic engine flags**: Discovery adds `--decode-attention-backend flashinfer` on SGLang 0.5.23 and later. On SGLang 1.0.0 and later, it also adds `--prefill-attention-backend` and sets page size 64 on Blackwell GPUs. See [Attention backends and page size](#attention-backends-and-page-size). Before SGLang 0.5.23, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` for convolution or state-space models with prefix caching enabled.
 
-On Blackwell GPUs, tensor-parallel SGLang engines enable FlashInfer's MNNVL multicast all-reduce fusion by default. On hosts where CUDA multicast is unavailable, pass `"--flashinfer-allreduce-fusion-backend", "trtllm"` or `"--enforce-disable-flashinfer-allreduce-fusion"` in `NARWHAL_ENGINE_ARGS`.
+On Blackwell GPUs, tensor-parallel SGLang engines enable FlashInfer's Multi-Node NVLink (MNNVL) multicast all-reduce fusion by default. On hosts where CUDA multicast is unavailable, pass `"--flashinfer-allreduce-fusion-backend", "trtllm"` or `"--enforce-disable-flashinfer-allreduce-fusion"` in `NARWHAL_ENGINE_ARGS`.
 
 ## Attention backends and page size
 

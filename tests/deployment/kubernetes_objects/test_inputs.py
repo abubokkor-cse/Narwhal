@@ -103,6 +103,14 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
             {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_3_TENSOR_PARALLEL_SIZE": "1"},
             "engine-3 has 2 GPUs at tensor-parallel size 1",
         ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "two"},
+            "engine-1: NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE 'two' must be a whole number",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_TENSOR_PARALLEL_SIZE": "4"},
+            "engine-1: NARWHAL_TENSOR_PARALLEL_SIZE 4 exceeds the engine's 2 GPUs",
+        ),
     ],
     ids=[
         "namespace",
@@ -132,6 +140,8 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
         "engine-sizes-by-count",
         "engine-sizes-on-one-node",
         "engine-sizes-by-entry",
+        "engine-tp-non-decimal",
+        "engine-tp-exceeds-gpus",
     ],
 )
 def test_inputs_names_each_input_the_controller_refuses(env, change, cause):

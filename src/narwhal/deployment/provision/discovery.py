@@ -130,18 +130,32 @@ def _joined(items: Sequence[str], conjunction: str = " and ") -> str:
 
 
 def size_problems(env: Mapping[str, str], numbers: Sequence[int]) -> list[str]:
-    """Problems of engines set to different GPU counts or tensor-parallel sizes."""
+    """Validation errors when engines have invalid or mismatched GPU counts or TP sizes."""
     try:
         shared = topology.gpus_per_engine(env)
     except ValueError as error:
         return [str(error)]
+    problems: list[str] = []
     groups: dict[str, list[str]] = {}
     counts, sizes = set(), set()
     for n in numbers:
         ids = [part for part in value(env, n, "GPU_IDS").split(",") if part.strip()]
         count = len(ids) or shared
-        tp = value(env, n, "TENSOR_PARALLEL_SIZE").strip()
-        size = int(tp) if tp.isdecimal() else count
+        own = f"NARWHAL_NODE_{n}_TENSOR_PARALLEL_SIZE"
+        present = own in env or "NARWHAL_TENSOR_PARALLEL_SIZE" in env
+        name = own if own in env else "NARWHAL_TENSOR_PARALLEL_SIZE"
+        raw = value(env, n, "TENSOR_PARALLEL_SIZE")
+        tp = raw.strip()
+        if present and (not (tp.isascii() and tp.isdecimal()) or int(tp) < 1):
+            problems.append(f"engine-{n}: {name} {raw!r} must be a whole number of at least 1")
+            continue
+        if tp and count is not None and int(tp) > count:
+            problems.append(
+                f"engine-{n}: {name} {tp} exceeds the engine's {count} "
+                f"{'GPU' if count == 1 else 'GPUs'}"
+            )
+            continue
+        size = int(tp) if tp else count
         if size is None:
             continue
         counts |= {count} - {None}
@@ -151,14 +165,15 @@ def size_problems(env: Mapping[str, str], numbers: Sequence[int]) -> list[str]:
             shape = f"{count} {'GPU' if count == 1 else 'GPUs'} at {shape}"
         groups.setdefault(shape, []).append(f"engine-{n}")
     if len(counts) < 2 and len(sizes) < 2:
-        return []
+        return problems
     found = [
         f"{_joined(names)} {'have' if len(names) > 1 else 'has'} {shape}"
         for shape, names in groups.items()
     ]
     return [
+        *problems,
         f"{_joined(found, ', and ')}: Narwhal deploys engines of one size, so give every engine "
-        "the same number of GPU IDs and the same tensor-parallel size"
+        "the same number of GPU IDs and the same tensor-parallel size",
     ]
 
 
