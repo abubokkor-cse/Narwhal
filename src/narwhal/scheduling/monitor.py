@@ -163,7 +163,6 @@ def _lent_spans(
 
 
 def _published_mean(windows: list[_Window]) -> float:
-    """Mean of the samples that the windows published, weighting each sample equally."""
     count = sum(w.published_count for w in windows)
     return math.fsum(w.published * w.published_count for w in windows) / count if count else 0.0
 
@@ -792,7 +791,7 @@ class InstanceMonitor:
         return _published_mean([self._handoffs[iid] for iid in iids])
 
     def mean_slot_lead(self, iids: Iterable[str]) -> float:
-        """Mean time a decode leg held its slot before prefill ended in the last closed interval."""
+        """Mean pre-prefill decode slot wait in the last closed interval."""
         return _published_mean([self._slot_leads[iid] for iid in iids])
 
     def stalled_gap(self, iid: str) -> float:

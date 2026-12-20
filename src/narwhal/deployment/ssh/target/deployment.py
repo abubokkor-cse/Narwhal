@@ -112,8 +112,7 @@ def planned_topology(
     return discovery.derive_topology(env, hosts, shell)
 
 
-# The two nvidia-smi outputs that discovery reads in the host image. Like discovery, the script
-# accepts a matrix that nvidia-smi cannot print.
+# Ignore nvidia-smi topo failures when the matrix is unavailable, matching discovery.
 GPU_TOPOLOGY = (
     "nvidia-smi --query-gpu=index,name,uuid,pci.bus_id --format=csv,noheader && printf '\\0' "
     "&& { nvidia-smi topo -p2p n 2> /dev/null || true; }"
@@ -124,7 +123,7 @@ TRANSPORT = re.compile(r"NARWHAL_(NODE_[0-9]+_)?TRANSFER_TRANSPORT")
 def nvidia_smi_topology(
     env: Mapping[str, str], ssh: SSH, hosts: Sequence[Host]
 ) -> topology.Derived:
-    """Engine topology that plan derives without the host image, from nvidia-smi on the hosts."""
+    """Read GPU topology over SSH with nvidia-smi before the host image is available."""
     found = topology.Derived()
     if not any(TRANSPORT.fullmatch(name) for name in env):
         # Discover picks ucx_rdma only when every engine host has an active HCA port, which

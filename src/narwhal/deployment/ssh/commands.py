@@ -678,9 +678,7 @@ def _host_checks(
         nvlink = derived is not None and derived.nvlink
         compared = config is not None and bool(env.get("NARWHAL_TTFT_S"))
         if compared and inspected is not None and inspected.unchecked:
-            # Plan cannot inspect the hosts before they hold the release's host image, as until
-            # the images stage of a release upgrade pulls it. nvidia-smi on the engine hosts then
-            # gives the GPU product, NVLink and each engine's GPUs.
+            # Before the images stage pulls the host image, read GPUs with nvidia-smi over SSH.
             read = stage_run.nvidia_smi_topology(env, ssh, hosts)
             gpu, nvlink = read.gpu_product, read.nvlink
         tcp = _tcp_engines(values, hosts)

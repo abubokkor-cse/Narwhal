@@ -26,7 +26,6 @@ def price(model, clock, **kwargs):
 
 
 def short_output_demand(scheduler, clock):
-    """Decode demand of 100 arrivals with 4-token outputs in 10 s."""
     model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
     clock.advance(10.0)
     for _ in range(100):

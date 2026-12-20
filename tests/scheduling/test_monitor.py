@@ -48,8 +48,6 @@ def stream(monitor, clock, request_for):
 
 @pytest.fixture
 def hand_off(monitor, clock, request_for):
-    """Helper that places a decode leg on d1 `lead` s before its prefill on p0 ends, or after it."""
-
     def run(rid: str, lead: float | None, *, calibrated_s: float | None = None) -> None:
         leg = request_for(rid, 100, "decode", prefill_instance="p0")
         monitor.dispatched("p0", request_for(rid, 100))
@@ -140,9 +138,7 @@ def test_cold_start_leaves_out_the_next_handoff_of_a_warm_engine(monitor, stream
 @pytest.mark.parametrize(
     ("lead", "slot_lead"), [(0.5, 0.5), (None, 0.0)], ids=["concurrent", "sequential"]
 )
-def test_slot_lead_is_the_time_a_decode_leg_holds_its_slot_before_prefill_ends(
-    monitor, stream, hand_off, lead, slot_lead
-):
+def test_slot_lead_measures_prefill_wait(monitor, stream, hand_off, lead, slot_lead):
     stream("r0", [0.1])
     hand_off("r1", lead)
 
@@ -153,9 +149,7 @@ def test_slot_lead_is_the_time_a_decode_leg_holds_its_slot_before_prefill_ends(
 
 
 @pytest.mark.parametrize("cause", ["cold", "late"])
-def test_slot_lead_leaves_out_the_handoffs_that_handoff_delay_leaves_out(
-    monitor, stream, hand_off, cause
-):
+def test_slot_lead_excludes_skipped_handoffs(monitor, stream, hand_off, cause):
     if cause == "late":
         stream("r0", [0.1])
     hand_off("r1", 0.5, calibrated_s=0.1 if cause == "late" else None)

@@ -558,7 +558,7 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
 
 
 def one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
-    """Check that every engine's GPUs, and the fleet's, are of one product, and record it."""
+    """Verify all GPUs in the fleet share one model and record it."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:
         role, host = engine["role"], engine["machine"]

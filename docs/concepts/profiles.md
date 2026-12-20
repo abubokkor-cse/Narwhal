@@ -48,7 +48,7 @@ The prediction adds `ttft_split` when the suffix ends inside a block. If the req
 
 Single-prompt curves do not capture the overhead each prompt adds when prompts queue on a busy engine. After the cold sweep, `narwhal-profile` measures concurrent bursts:
 
-- **Burst shape:** Sends `--prefill-repeats` bursts of 16 cold prompts at once and times each until its last prompt finishes, using the shortest sweep length and the longest sweep length up to four times the shortest.
+- **Burst shape:** Sends `--prefill-repeats` bursts of 16 cold prompts and times each until all 16 finish. Tests the shortest sweep length and the longest length up to 4x the shortest.
 - **KV capacity guard:** Runs a length only if the engine's reported KV capacity holds all 16 prompts, so preemption can't inflate queue time. Without a reported capacity, only the shortest length runs.
 - **Unique prefixes:** Each prompt in a burst starts with distinct text, so no prompt hits the prefix cache.
 
@@ -73,7 +73,7 @@ The time between output tokens grows with the work in the decode batch. `narwhal
 token_interval = tpot_slope * kv_tokens + tpot_request_slope * requests + tpot_intercept
 ```
 
-From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, which is the decode headroom of [Placement](placement.md#decode-price). Its request rate is the lower of that batch over the generation time and the [request limit](#measured-domain) over the slot time. The slot time runs from [decode placement](kv-handoff.md#connectors) through the [handoff](admission.md#ttft-check) and generation.
+From this plane and `slo.tpot_s`, the scheduler finds the largest batch an engine can decode within the TPOT target (its [decode headroom](placement.md#decode-price)). An engine's request rate is the lower of that batch divided by generation time and the [request limit](#measured-domain) divided by slot time. Slot time includes [decode placement](kv-handoff.md#connectors), prefill wait on concurrent connectors, KV [handoff](admission.md#ttft-check), and generation.
 
 With `serving.prefill_on_decode` set, the sweep also measures decode under concurrent prefill, and the profile carries `decode_prefill_slowdown`, the decode time that each second of prefill on the engine adds to its streams. `decode_prefill_max_share` is the largest share of time in prefill that the sweep measured.
 
@@ -104,7 +104,7 @@ A profile describes one launch of an engine. Each measured profile carries a `ge
 - **With `engine_contract`**: The digest is the launch digest of the engine's attestation, or its attestation digest when the attestation has no launch record. See [Engine attestation](attestation.md).
 - **Without `engine_contract`**: The digest covers the engine's version and its process start time.
 
-At start and before each readmission, the router compares each profile's digest with its running engine. It refuses either when an engine has no profile or its profile carries another generation. Profile the engine again in that case. With `engine_contract`, the router also compares the digest on each attestation of an engine in service and ejects an engine that fails. See [Engine lifecycle and membership](engine-lifecycle.md).
+At startup and before readmission, the router checks each profile's digest against the running engine. If a profile is missing or from a different generation, the router refuses to start or readmit that engine. Profile the engine again in that case. With `engine_contract`, the router also compares the digest on each attestation of an engine in service and ejects an engine that fails. See [Engine lifecycle and membership](engine-lifecycle.md).
 
 A nominal profile is built from a few short requests and has no sweep and no generation. A local fleet whose engines start directly uses nominal profiles. A fleet with `engine_contract` rejects them.
 
@@ -195,7 +195,7 @@ The prefill estimate depends on the layer type. Full attention counts every prom
 The command estimates prefill time from the first applicable source, prints it in the output message, and writes it to `prefill_source`:
 
 - **`profile`**: On SSH hosts, the command uses profiles from a passing `profile` stage if its definition, outputs, and checked inputs match the current run. Every engine needs a profile, and the command uses the slowest engine's prefill time.
-- **`gpu_model`**: On SSH hosts, the command reads the GPU model from the engine hosts in the release's host image. It applies that model's rate to each GPU on the engine with the fewest GPUs. Without that image, for a fleet that sets `spec.slo.ttftS`, it reads the GPUs with `nvidia-smi` and prices an unset transport between hosts as `ucx_tcp`.
+- **`gpu_model`**: On SSH hosts, `plan` and `run` read the GPU model on each host inside the release host image. They apply that model's rate per GPU on the engine with the fewest GPUs. If the host image is missing and `spec.slo.ttftS` is set, they run `nvidia-smi` and assume `ucx_tcp` for unset cross-host transport.
 - **`default`**: The command applies 100 TFLOPS to each GPU on the engine with the fewest GPUs. It uses this rate on Kubernetes, when it cannot read a GPU model, or for unlisted GPU models.
 
 Each GPU model uses 40% of its slowest variant's dense BF16 peak. B200 engines prefilled a 16,382-token prompt of a 27B hybrid model at 38% to 44% of the B200 peak.
@@ -215,7 +215,7 @@ The command estimates KV transfer time using these transport defaults:
 | `ucx_tcp`, every engine on one SSH host | 0.05 s | 3 GB/s |
 | `ucx_tcp`, every engine on one SSH host with NVLink between their GPUs | 0.04 s | 12 GB/s |
 
-On SSH hosts, the command checks NVLink links across engine hosts, like `discover`, and writes the result to `nvlink`. If the command cannot read NVLink from `nvidia-smi`, it prices the transfer without NVLink. Narwhal derives the NVLink row from first-token calibrations on one-host B200 fleets running vLLM and SGLang. Those calibrations exclude each pair's first transfer, which took up to 0.17 s. These defaults use the highest fitted delay (rounded up) and the lowest rate (rounded down).
+On SSH hosts, `plan` and `run` check NVLink across engine hosts and write the result to `nvlink`. If `nvidia-smi` cannot read NVLink, they estimate the transfer without it. The NVLink values come from one-host B200 calibrations on vLLM and SGLang, excluding each pair's first transfer (up to 0.17 s). They are the highest fitted delay (rounded up) and lowest rate (rounded down).
 
 With `ucx_tcp` on one SSH host, the command prices the transfer from the run's [first-token calibration](#first-token-calibration) instead when all of these are true:
 
@@ -223,7 +223,7 @@ With `ucx_tcp` on one SSH host, the command prices the transfer from the run's [
 - The calibration is complete, and its engines and model match the fleet file.
 - The calibration has at least two lengths, and its longest length is at least the longest in `spec.calibration.inputTokens`.
 
-The command takes the largest candidate deadline over the engine pairs at each calibrated length. It then fits one fixed delay and rate whose deadline covers all of those candidates. The longest fitting length that the command reports is at most the longest calibrated length. After a change that the runner finds only during the run, such as a new GPU layout from `discover`, the command prices the transfer from the old calibration until the `calibrate` stage runs again.
+The command takes the largest candidate deadline over the engine pairs at each calibrated length. It then fits one fixed delay and rate whose deadline covers all of those candidates. The longest fitting length that the command reports is at most the longest calibrated length. Some changes, such as a new GPU layout from `discover`, appear only during the run. Until `calibrate` runs again, the command estimates the transfer from the old calibration.
 
 The command compares the budget with `spec.slo.ttftS`:
 

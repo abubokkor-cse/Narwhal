@@ -177,7 +177,6 @@ def test_images_without_a_release_tell_nothing(env):
 
 
 def read_gpus(env, tmp_path):
-    """GPU product and NVLink that nvidia-smi gives for the engines of a fleet."""
     found = nvidia_smi_topology(env, SSH(env, tmp_path / "logs"), derive_hosts(env))
     return found.gpu_product, found.nvlink
 
@@ -226,10 +225,10 @@ def test_nvidia_smi_gives_no_nvlink_between_two_hosts(env, tmp_path, answer, smi
 
 
 class ProbeShell:
-    """Shell that answers discover's probe of a host with eight B200 GPUs and no HCA."""
+    """Fake shell returning an 8x B200 host probe without HCAs."""
 
     def run(self, host, stage, operation, script, **_):
-        """Observation of the host."""
+        """Return fake host probe output."""
         return json.dumps(observed(f"10.0.0.{host.id[-1]}", gpus=8, product="NVIDIA B200"))
 
 
@@ -239,9 +238,7 @@ class ProbeShell:
     ids=["shared", "gpus-per-engine", "fleet-gpu-ids"],
 )
 @pytest.mark.parametrize("node_2", [A, B], ids=["one-host", "two-hosts"])
-def test_nvidia_smi_gives_the_gpus_and_transport_that_discover_derives_without_an_hca(
-    env, tmp_path, answer, smi, change, node_2
-):
+def test_nvidia_smi_matches_discover_without_hca(env, tmp_path, answer, smi, change, node_2):
     env = env | {"NARWHAL_NODE_2_SSH": node_2} | change
     hosts = derive_hosts(env)
     for host in hosts:
@@ -265,7 +262,7 @@ def test_nvidia_smi_gives_the_gpus_and_transport_that_discover_derives_without_a
     ],
     ids=["unset", "fleet", "one-engine"],
 )
-def test_nvidia_smi_prices_an_unset_transport_between_hosts_as_ucx_tcp_when_the_read_fails(
+def test_nvidia_smi_defaults_cross_host_tcp_on_read_failure(
     env, tmp_path, answer, change, transport
 ):
     env |= change

@@ -78,8 +78,7 @@ async def test_readiness_names_the_first_cause_that_holds_the_router(
     assert (await client.get("/health")).json()["status"] == health
 
 
-async def test_a_router_validating_engines_after_a_takeover_stays_out_of_rotation(client, router):
-    # The load balancer keeps a router out of rotation while this reason is on /ready.
+async def test_router_validating_after_takeover_returns_503(client, router):
     router.taking_over = True
     router.lifecycle.identities_ready = False
 

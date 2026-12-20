@@ -47,7 +47,6 @@ def test_gpu_inventory_refuses_gpus_it_cannot_map_to_device_nodes(rows, cause):
 
 
 def defined(probe):
-    """Functions that a probe source defines, without the script that calls them."""
     tree = ast.parse(probe)
     tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
     namespace: dict = {}

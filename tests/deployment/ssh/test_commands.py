@@ -31,7 +31,6 @@ CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
 PLATFORM = "narwhal-platform linux/amd64\n"
 # The script that reads the images a host holds, and not the one that pulls them.
 HELD = "(?s)(?!.*docker pull).*narwhal-platform.*"
-# The script that reads the GPUs of a host that holds no host image.
 GPU_READ = "(?s).*nvidia-smi --query-gpu=.*"
 # More reads of the host image than one test makes.
 READS = 100
@@ -413,14 +412,12 @@ UNINSPECTED = "node-1 does not hold the release's host image yet"
 
 
 def targeted(fleet_file, ttft, longest=16384):
-    """Set spec.slo.ttftS and calibration lengths up to the longest in the fleet file."""
     targets = f'  slo:\n    ttftS: "{ttft}"\n    tpotS: "1"\n'
     text = fleet_file.read_text().replace("  slo:\n", targets, 1)
     fleet_file.write_text(text.replace("[256, 8192]", f"[1024, {longest}]", 1))
 
 
 def one_host(fleet_file):
-    """Leave node-2 out of the fleet file, so that both engines run on node-1."""
     node = "      - name: node-2\n        destination: deploy@host-b\n"
     fleet_file.write_text(fleet_file.read_text().replace(node, ""))
 
@@ -439,7 +436,6 @@ def test_plan_and_run_price_prefill_from_nvidia_smi_without_the_host_image(
     assert status == 0, result["errors"]
     estimate = result["data"]["estimate"]
     assert (estimate["verdict"], estimate["prefill_source"]) == ("fits", "gpu_model")
-    # Discover gives each of the two engines half of the host's eight GPUs.
     assert estimate["gpus"] == 4
     assert any(UNINSPECTED in note for note in result["data"]["notes"])
 
@@ -477,7 +473,7 @@ def test_plan_notes_the_topology_that_nvidia_smi_gives_without_the_host_image(
 
 
 @pytest.mark.parametrize("action", ["plan", "run"])
-def test_plan_and_run_price_an_unset_transport_between_hosts_as_tcp_without_the_host_image(
+def test_plan_and_run_default_cross_host_tcp_without_host_image(
     fleet_file, deploy, checked, smi, action
 ):
     targeted(fleet_file, "1.5")
@@ -535,7 +531,7 @@ def test_plan_and_run_price_nvlink_from_nvidia_smi_without_the_host_image(
 
 @pytest.mark.parametrize("action", ["plan", "run"])
 @pytest.mark.parametrize("matrix", ["", "GPU0 GPU1\nGPU0 X\n"], ids=["absent", "unparsed"])
-def test_plan_and_run_without_an_nvlink_matrix_price_the_tcp_transfer_of_one_host(
+def test_plan_and_run_use_single_host_tcp_without_nvlink_matrix(
     fleet_file, deploy, checked, smi, action, matrix
 ):
     one_host(fleet_file)
@@ -552,7 +548,7 @@ def test_plan_and_run_without_an_nvlink_matrix_price_the_tcp_transfer_of_one_hos
 
 
 @pytest.mark.parametrize("action", ["plan", "run"])
-def test_plan_and_run_without_a_ttft_target_read_no_gpu_names(
+def test_plan_and_run_skip_nvidia_smi_without_ttft_target(
     fleet_file, deploy, checked, answer, fp, smi, action
 ):
     checked(config=json.dumps(HYBRID_27B), gpus=smi())

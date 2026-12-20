@@ -6,7 +6,7 @@ HCA_COUNTERS_MISSING = "missing"
 
 
 def nvidia_gpus(rows: str) -> "list[tuple[str, str, str, str]]":
-    """Index, name, UUID and PCI bus ID of each GPU in nvidia-smi --query-gpu output."""
+    """Parse (index, name, uuid, pci_bus_id) tuples from nvidia-smi --query-gpu output."""
     found = []
     for row in rows.splitlines():
         parts = [part.strip() for part in row.split(",")]
@@ -17,7 +17,7 @@ def nvidia_gpus(rows: str) -> "list[tuple[str, str, str, str]]":
 
 
 def nvlink_matrix_peers(matrix: str) -> "dict[str, list[str]] | None":
-    """GPU indices that each GPU reaches over NVLink in nvidia-smi topo -p2p n output, or None."""
+    """Parse NVLink peer indices per GPU from nvidia-smi topo -p2p n output, or None."""
     import re
 
     lines = [line.split() for line in re.sub(r"\x1b\[[0-9;]*m", "", matrix).splitlines()]

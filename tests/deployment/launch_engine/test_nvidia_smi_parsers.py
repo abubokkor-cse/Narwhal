@@ -1,8 +1,4 @@
-"""Tests for the nvidia-smi output parsers of the GPU inventory.
-
-The parsers read no device file, so unlike the tests of test_accelerators.py these also run on
-hosts with a GPU driver.
-"""
+"""Tests for nvidia-smi GPU inventory parsers."""
 
 from __future__ import annotations
 

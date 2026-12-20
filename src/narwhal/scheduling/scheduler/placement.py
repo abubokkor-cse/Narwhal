@@ -309,7 +309,7 @@ class GlobalScheduler:
         return self.monitor.mean_handoff_delay(inst.iid for inst in self.monitor.pool(Role.DECODE))
 
     def slot_lead_s(self) -> float:
-        """Mean time a decode leg held its slot before prefill ended in the last interval."""
+        """Mean pre-prefill decode slot wait across decode engines."""
         return self.monitor.mean_slot_lead(inst.iid for inst in self.monitor.pool(Role.DECODE))
 
     def prefill_load(self, inst: Instance) -> float:

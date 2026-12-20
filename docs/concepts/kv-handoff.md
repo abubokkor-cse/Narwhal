@@ -37,7 +37,7 @@ With the TensorRT-LLM connectors, the decode leg returns at least 2 tokens. For 
 
 ### Concurrent connector
 
-The router places both engines first. It then starts the prefill leg in the background and sends the decode leg at once. While the prefill leg runs, the decode leg holds a decode slot and has 30 s to return its first token. The [slot time](profiles.md#decode-plane) that the role controller prices therefore includes the mean time that the slot waits for prefill to end. When the prefill leg fails, the router ends the decode leg and reports the prefill failure.
+The router picks both engines first, starts prefill in the background, and dispatches decode right away. The request occupies a decode slot while prefill runs and must produce its first token within 30 s. That prefill wait counts toward [slot time](profiles.md#decode-plane). If prefill fails, the router cancels the decode request and returns the prefill error.
 
 ### Staged connector
 
