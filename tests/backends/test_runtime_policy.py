@@ -66,6 +66,17 @@ def test_validate_runtime_accepts_tensor_parallel_settings(runtime, name):
 
 
 @pytest.mark.parametrize(
+    "args",
+    [
+        ["--flashinfer-allreduce-fusion-backend", "trtllm"],
+        ["--enforce-disable-flashinfer-allreduce-fusion"],
+    ],
+)
+def test_sglang_validate_runtime_accepts_allreduce_fusion_options(runtime, args):
+    validate("sglang", runtime("sglang", extra_args=args))
+
+
+@pytest.mark.parametrize(
     ("fields", "problem"),
     [
         pytest.param({"model_dtype": "float32"}, "runtime.model_dtype", id="model-dtype"),
@@ -208,6 +219,12 @@ MAMBA = "--mamba-radix-cache-strategy"
                      "no_buffer needs runtime.block_size 1", id="no-buffer-page"),
         pytest.param({"max_sequences": 257}, "from 1 to 256", id="max-requests"),
         pytest.param({"extra_args": ["--enable-mixed-chunk"] * 2}, "repeats", id="repeated-flag"),
+        pytest.param({"extra_args": ["--flashinfer-allreduce-fusion-backend"]},
+                     "--flashinfer-allreduce-fusion-backend", id="allreduce-fusion-no-value"),
+        pytest.param({"extra_args": ["--flashinfer-allreduce-fusion-backend", "trtllm",
+                                     "--enforce-disable-flashinfer-allreduce-fusion"]},
+                     "sets both --flashinfer-allreduce-fusion-backend",
+                     id="allreduce-fusion-conflict"),
         pytest.param({"environment": {"SGLANG_HOST_IP": "h"}}, "SGLANG_HOST_IP", id="managed"),
     ],
 )  # fmt: skip

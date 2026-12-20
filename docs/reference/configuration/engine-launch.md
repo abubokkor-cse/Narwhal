@@ -224,8 +224,8 @@ SGLang can cap running requests below `max_sequences`. See [Sequence limit](../.
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend`, `--prefill-attention-backend`, `--nccl-port` |
-| Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
+| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend`, `--prefill-attention-backend`, `--flashinfer-allreduce-fusion-backend`, `--nccl-port` |
+| Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule`, `--enforce-disable-flashinfer-allreduce-fusion` |
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_` and `MC_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
@@ -234,6 +234,7 @@ Narwhal rejects these SGLang combinations before launch:
 - `--chunked-prefill-size` not divisible by `block_size`.
 - `--mamba-radix-cache-strategy no_buffer` above `block_size` `1`.
 - Any attention backend SGLang launches at another page size, such as `trtllm_mha` at `block_size` `1`.
+- `--flashinfer-allreduce-fusion-backend` together with `--enforce-disable-flashinfer-allreduce-fusion`.
 
 An SGLang engine takes a model directory. A model file is refused.
 
