@@ -50,7 +50,7 @@ Returns HTTP 200 while the router accepts traffic, and HTTP 503 with `Retry-Afte
 | `holder` | string | Holder name of that lease. |
 | `reason` | string | Reason the router is not accepting traffic. Empty when the router is ready. |
 
-`reason` is the first of these that applies: a lease or takeover problem such as `lease renewal failed`, `shutting down`, a whole-wave drain, recovery or restart, `monitoring degraded: <stage> <class>`, `shadowing`, `lease expired`, `engine identity validation pending` and `no available engines`.
+`reason` is the first of these that applies: a lease or takeover problem such as `lease renewal failed`, `shutting down`, a whole-wave drain, recovery or restart, `monitoring degraded: <stage> <class>`, `taking over`, `shadowing`, `lease expired`, `engine identity validation pending` and `no available engines`.
 
 ## `GET /v1/models`
 

@@ -56,6 +56,7 @@ async def test_an_active_router_with_live_engines_is_healthy_and_ready(client):
     [
         ("standby", "standby", "shadowing", False, False),
         ("fenced", "fenced", "lease renewal failed", False, False),
+        ("taking-over", "standby", "taking over", False, False),
         ("wave", "maintenance", "whole-wave drain w1", True, True),
         ("degraded", "degraded", "monitoring degraded: health RuntimeError", False, True),
         ("no-engines", "degraded", "no available engines", True, True),
