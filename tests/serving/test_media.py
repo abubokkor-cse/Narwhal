@@ -418,7 +418,7 @@ def counts(engines) -> list[str]:
 async def test_slow_count_falls_back_to_learned_rate(
     build, connect, make_config, engines, journal, caplog, monkeypatch
 ):
-    app = build(make_config(tokenize=True, tokenize_timeout_s=0.1))
+    app = build(make_config(tokenize=True, tokenize_timeout_s=0.5))
     client = await connect(app)
     router = app.state.router
     failures = evidence(router, monkeypatch)
