@@ -58,6 +58,12 @@ def test_validate_runtime_accepts_every_documented_field(runtime, name):
     validate(name, runtime(name, **FULL[name]))
 
 
+@pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
+def test_validate_runtime_accepts_nccl_settings(runtime, name):
+    # Tensor-parallel engines set up NCCL, and a host can need NCCL settings such as this one.
+    validate(name, runtime(name, environment={"NCCL_NVLS_ENABLE": "0"}))
+
+
 @pytest.mark.parametrize(
     ("fields", "problem"),
     [

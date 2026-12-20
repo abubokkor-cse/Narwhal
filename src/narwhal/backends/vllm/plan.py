@@ -56,6 +56,7 @@ ENV_PREFIXES = (
     "VLLM_",
     "UCX_",
     "NIXL_",
+    "NCCL_",
     "ROCM_",
     "HIP_",
     "HSA_",
