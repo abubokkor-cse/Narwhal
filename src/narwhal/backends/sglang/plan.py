@@ -89,7 +89,7 @@ ENV_PREFIXES = (
     "NIXL_",
     "NCCL_",
     "PYTORCH_",
-    "TORCH_",
+    "TORCH_SYMM_MEM_",
     "SAFETENSORS_",
 )
 SETTINGS = LaunchSettings(

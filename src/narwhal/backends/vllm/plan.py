@@ -62,7 +62,7 @@ ENV_PREFIXES = (
     "HSA_",
     "AITER_",
     "PYTORCH_",
-    "TORCH_",
+    "TORCH_SYMM_MEM_",
     "SAFETENSORS_",
 )
 GGUF_PLUGIN_PINS = ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256")
