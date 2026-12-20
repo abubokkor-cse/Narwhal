@@ -238,14 +238,19 @@ def _answer(router) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize(
-    "lost", [False, LeaseError("lease store down")], ids=["claim-lost", "lease-error"]
+    ("lost", "reason"),
+    [
+        (False, "standby: the primary router is serving"),
+        (LeaseError("lease store down"), "lease unavailable: lease store down"),
+    ],
+    ids=["claim-lost", "lease-error"],
 )
 @pytest.mark.anyio
 async def test_a_standby_answers_as_taking_over_while_its_lease_claim_is_in_flight(
-    standby, handoff, lease, token, lost
+    standby, handoff, lease, token, lost, reason
 ):
     answers: list[tuple[str, str]] = []
-    after_the_lost_claim: list[bool] = []
+    after_the_lost_claim: list[tuple[bool, str, str]] = []
     claim, outcomes = lease.claim, iter([lost, True])
 
     def claiming() -> bool:
@@ -260,7 +265,7 @@ async def test_a_standby_answers_as_taking_over_while_its_lease_claim_is_in_flig
         raise httpx.ConnectError("primary stopped", request=request)
 
     def probe_after_the_lost_claim(request: httpx.Request) -> httpx.Response:
-        after_the_lost_claim.append(standby.taking_over)
+        after_the_lost_claim.append((standby.taking_over, *_answer(standby)))
         return stopped(request)
 
     lease.claim = claiming
@@ -270,7 +275,7 @@ async def test_a_standby_answers_as_taking_over_while_its_lease_claim_is_in_flig
     )
 
     assert answers == [("not_ready", "taking over")] * 2
-    assert after_the_lost_claim == [False]
+    assert after_the_lost_claim == [(False, "standby", reason)]
     assert (standby.standby, standby.taking_over, standby.failover_blocked) == (False, False, "")
 
 
