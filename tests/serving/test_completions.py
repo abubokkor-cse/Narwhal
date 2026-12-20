@@ -1055,9 +1055,10 @@ async def test_slot_headroom_extends_first_token_limit(
     app = build(_predictive(make_config, max_attempts=1))
     client = await connect(app)
     for _ in range(samples):
-        app.state.router.scheduler.slot_headroom.note(0.2)
+        app.state.router.scheduler.slot_headroom.note(1.0)
+    # The leg's limit is 0.15 s, or 1.15 s with the headroom, and the reply comes at 0.65 s.
     late = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.25, late.set)
+    asyncio.get_running_loop().call_later(0.65, late.set)
     engines.queue("d0", late)
 
     response = await client.post("/v1/completions", json=PROMPT)
