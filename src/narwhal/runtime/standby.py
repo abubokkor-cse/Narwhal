@@ -311,6 +311,7 @@ async def standby_loop(
         log.exception("standby polling stopped on an error")
         router.failover_blocked = f"standby polling stopped: {type(exc).__name__}: {exc}"
     finally:
+        router.taking_over = False
         router.primary_seen = False
 
 

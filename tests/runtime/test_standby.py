@@ -279,6 +279,31 @@ async def test_a_standby_answers_as_taking_over_while_its_lease_claim_is_in_flig
     assert (standby.standby, standby.taking_over, standby.failover_blocked) == (False, False, "")
 
 
+@pytest.mark.anyio
+async def test_cancelled_lease_claim_clears_taking_over(standby, handoff, lease, token):
+    in_claim, release_claim = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def claiming() -> bool:
+        loop.call_soon_threadsafe(in_claim.set)
+        release_claim.wait(2.0)
+        return False
+
+    def stopped(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("primary stopped", request=request)
+
+    lease.claim = claiming
+    task = asyncio.create_task(shadow(standby, lease, Primary(READY, handoff, stopped), token))
+    await asyncio.wait_for(in_claim.wait(), 2.0)
+    assert standby.taking_over is True
+    task.cancel()
+    release_claim.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert standby.taking_over is False
+
+
 @pytest.mark.parametrize(
     ("version", "nonce", "match"),
     [
