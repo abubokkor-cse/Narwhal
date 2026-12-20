@@ -187,8 +187,10 @@ def test_inputs_refuse_engines_of_different_sizes(env, settings, named):
         {"NARWHAL_NODE_1_GPU_IDS": "0,1", "NARWHAL_NODE_2_GPU_IDS": "2,3"},
         {"NARWHAL_NODE_1_GPU_IDS": "0,1"},
         {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_TENSOR_PARALLEL_SIZE": "2"},
+        {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "2"},
+        {"NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "2", "NARWHAL_NODE_2_GPU_IDS": "0,1"},
     ],
-    ids=["same-gpus", "one-engine-named", "shared"],
+    ids=["same-gpus", "one-engine-named", "shared", "entry-at-the-shared-size", "size-and-gpus"],
 )
 def test_inputs_accept_engines_of_one_size_or_unknown_size(env, settings):
     inputs(env | settings)

@@ -297,6 +297,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             str(backend.context_shortfall),
             str(backend.decode_repeats) if backend.decode_repeats is not None else "",
             _code(backend.tested_image) if backend.tested_image else "",
+            ", ".join(str(size) for size in backend.tested_tensor_parallel),
             "<br>".join(_code(f"{name}={value}") for name, value in backend.launch_defaults),
             _yes(bool(backend.api_key_reason)),
         ]
@@ -330,11 +331,12 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
                 "Context shortfall",
                 "Decode repeats",
                 "Tested image",
+                "Tested tensor-parallel sizes",
                 "Launch defaults",
                 "Needs an engine key",
             ],
             release,
-            {3, 4, 7},
+            {3, 4, 8},
         ),
         text.BACKEND_RELEASE,
     ]

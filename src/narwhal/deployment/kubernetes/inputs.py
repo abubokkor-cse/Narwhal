@@ -425,6 +425,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
     if reason and not env.get(API_KEY_SECRET_ENV):
         problems.append(f"set spec.engines.apiKeySecret: {reason}")
     nodes = engine_nodes(env)
+    count = None
     try:
         count, selector = node_choice(env)
     except ValueError as error:
@@ -463,7 +464,8 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         )
     problems.extend(port_problems(env, nodes))
     problems.extend(transport_problems(env, nodes))
-    problems.extend(discovery.size_problems(env, [node_number(role) for role in nodes]))
+    numbers = [node_number(role) for role in nodes] or list(range(1, (count or 0) + 1))
+    problems.extend(discovery.size_problems(env, numbers))
     if not env.get(MODEL_VOLUME):
         problems.append(f"set {MODEL_VOLUME}; the engine pods read it")
     if not env.get(STATE_CLAIM):

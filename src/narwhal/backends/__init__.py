@@ -30,6 +30,7 @@ class EngineBackend:
 
     `api_key_reason` says why a fleet of the backend needs an engine API key, when it does.
     `media_domains` says whether Narwhal supports `serving.media_domains` for the engines.
+    `tested_tensor_parallel` lists the engine tensor-parallel sizes that the release tests.
     """
 
     name: str
@@ -48,6 +49,7 @@ class EngineBackend:
     context_shortfall: int = 0
     decode_repeats: int | None = None
     tested_image: str = ""
+    tested_tensor_parallel: tuple[int, ...] = ()
     launch_defaults: tuple[tuple[str, str], ...] = ()
     api_key_reason: str = ""
     media_domains: bool = False

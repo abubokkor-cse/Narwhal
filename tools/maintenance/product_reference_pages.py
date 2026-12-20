@@ -78,7 +78,7 @@ BACKENDS = Page(
     "reference/backends.md",
     "Engine backends",
     "Connectors, role changes, launchers, cache capture, transfer measurement, tested media "
-    "types and tested images of each engine backend.",
+    "types, tested images and tested tensor-parallel sizes of each engine backend.",
     "Narwhal ships {count} engine backends: {names}. Compare what each supports in "
     "[Capabilities](#capabilities) before you choose one. For how each connector moves the KV "
     "cache, see [KV handoff](../concepts/kv-handoff.md).",
@@ -163,7 +163,9 @@ ROLE_MODELS = (
 
 BACKEND_RELEASE = (
     "The release manifest lists the tested image of each backend. On Kubernetes it is the "
-    "default of `spec.engines.image`. `deploy init` writes each launch default into "
+    "default of `spec.engines.image`. **Tested tensor-parallel sizes** are the engine sizes "
+    "that the release tests on one node with eight GPUs. All engines of a fleet have one size. "
+    "`deploy init` writes each launch default into "
     "`spec.engines.launch`. For first-token calibration, the maximum input length is the model "
     "context length minus the reserved output tokens and the backend's **Context shortfall**. "
     "If `spec.profiling.decodeRepeats` is unset, `profile` uses the **Decode repeats** value "

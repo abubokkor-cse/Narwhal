@@ -140,7 +140,7 @@ def size_problems(env: Mapping[str, str], numbers: Sequence[int]) -> list[str]:
     for n in numbers:
         ids = [part for part in value(env, n, "GPU_IDS").split(",") if part.strip()]
         count = len(ids) or shared
-        tp = value(env, n, "TENSOR_PARALLEL_SIZE")
+        tp = value(env, n, "TENSOR_PARALLEL_SIZE").strip()
         size = int(tp) if tp.isdecimal() else count
         if size is None:
             continue
@@ -158,8 +158,7 @@ def size_problems(env: Mapping[str, str], numbers: Sequence[int]) -> list[str]:
     ]
     return [
         f"{_joined(found, ', and ')}: Narwhal deploys engines of one size, so give every engine "
-        "the same number of GPU IDs in NARWHAL_NODE_<n>_GPU_IDS and the same "
-        "NARWHAL_TENSOR_PARALLEL_SIZE"
+        "the same number of GPU IDs and the same tensor-parallel size"
     ]
 
 

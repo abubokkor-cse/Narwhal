@@ -83,6 +83,14 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
             {"NARWHAL_ENGINE_BACKEND": "sglang", "NARWHAL_KUBERNETES_API_KEY_SECRET": None},
             "spec.engines.apiKeySecret: SGLang",
         ),
+        (
+            {
+                "NARWHAL_KUBERNETES_NODE_COUNT": "2",
+                "NARWHAL_TENSOR_PARALLEL_SIZE": "2",
+                "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "1",
+            },
+            "engine-1 has tensor-parallel size 1, and engine-2 has tensor-parallel size 2",
+        ),
     ],
     ids=[
         "namespace",
@@ -109,6 +117,7 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
         "fetch-from-path",
         "fetch-without-tree",
         "sglang-without-engine-key",
+        "engine-sizes-by-count",
     ],
 )
 def test_inputs_names_each_input_the_controller_refuses(env, change, cause):

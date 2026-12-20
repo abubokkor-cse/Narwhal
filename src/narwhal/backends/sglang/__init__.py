@@ -56,5 +56,6 @@ def backend() -> EngineBackend:
             "lmsysorg/sglang:v1.0.0"
             "@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97"
         ),
+        tested_tensor_parallel=(1, 2, 4),
         launch_defaults=(("NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB", "2"),),
     )

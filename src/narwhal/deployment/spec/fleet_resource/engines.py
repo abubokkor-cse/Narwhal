@@ -500,7 +500,8 @@ ENGINES = object_field(
             "Kubernetes. Without it, each engine takes an equal share of its host's or node's "
             "GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node "
             "runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host "
-            "needs that many GPUs for each engine nodes places there",
+            "needs that many GPUs for each engine nodes places there. Engine backends lists the "
+            "tensor-parallel sizes that each backend is tested at",
             1,
             MAX_GPUS_PER_ENGINE,
         ),
