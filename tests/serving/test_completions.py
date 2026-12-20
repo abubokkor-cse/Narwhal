@@ -986,7 +986,6 @@ async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
     def started(iid, rid, *args, **kwargs):
         # Time the engine's other requests and its late reply from the leg's own start.
         leg_started(iid, rid, *args, **kwargs)
-        # The leg's limit is 0.5 s and its queued wait ends 1.0 s later.
         loop.call_later(1.0, late.set)
         if busy:
             for at in (0.1, 0.3, 0.5, 0.7, 0.9):
