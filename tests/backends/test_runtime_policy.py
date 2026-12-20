@@ -59,9 +59,10 @@ def test_validate_runtime_accepts_every_documented_field(runtime, name):
 
 
 @pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
-def test_validate_runtime_accepts_nccl_settings(runtime, name):
-    # Tensor-parallel engines set up NCCL, and a host can need NCCL settings such as this one.
-    validate(name, runtime(name, environment={"NCCL_NVLS_ENABLE": "0"}))
+def test_validate_runtime_accepts_tensor_parallel_settings(runtime, name):
+    # A host whose CUDA multicast setup hangs needs both switches for tensor-parallel engines.
+    environment = {"NCCL_NVLS_ENABLE": "0", "TORCH_SYMM_MEM_DISABLE_MULTICAST": "1"}
+    validate(name, runtime(name, environment=environment))
 
 
 @pytest.mark.parametrize(

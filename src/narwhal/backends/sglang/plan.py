@@ -81,7 +81,17 @@ MANAGED_ENV = {
     "NARWHAL_SGLANG_BOOTSTRAP_PORT",
     "NARWHAL_SGLANG_API_KEY",
 }
-ENV_PREFIXES = ("SGLANG_", "MOONCAKE_", "MC_", "UCX_", "NIXL_", "NCCL_", "PYTORCH_", "SAFETENSORS_")
+ENV_PREFIXES = (
+    "SGLANG_",
+    "MOONCAKE_",
+    "MC_",
+    "UCX_",
+    "NIXL_",
+    "NCCL_",
+    "PYTORCH_",
+    "TORCH_",
+    "SAFETENSORS_",
+)
 SETTINGS = LaunchSettings(
     entrypoint=("-m", "launch_engine", "serve"),
     model_flag="--model-path",
