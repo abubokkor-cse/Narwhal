@@ -426,8 +426,14 @@ async def _shadow(
                         )
                         claimed = False
                     else:
+                        # Requests reach the lease holder as soon as the claim is written, so the
+                        # router answers as taking over before the claim returns.
+                        if router.failover_blocked == transient:
+                            router.failover_blocked = transient = ""
+                        router.taking_over = True
                         claimed = await asyncio.to_thread(lease.claim)
                 except LeaseError as exc:
+                    router.taking_over = False
                     router.failover_blocked = transient = f"lease unavailable: {exc}"
                 else:
                     if claimed:
@@ -435,6 +441,7 @@ async def _shadow(
                             router, lease, None if cold else doc, misses=misses, last_good=last_good
                         )
                         return
+                    router.taking_over = False
             await asyncio.sleep(probe_interval_s)
 
 
