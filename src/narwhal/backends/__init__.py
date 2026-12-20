@@ -30,7 +30,7 @@ class EngineBackend:
 
     `api_key_reason` says why a fleet of the backend needs an engine API key, when it does.
     `media_domains` says whether Narwhal supports `serving.media_domains` for the engines.
-    `tested_tensor_parallel` lists the engine tensor-parallel sizes that the release tests.
+    `tested_tensor_parallel` lists the tensor-parallel sizes at which Narwhal tests each release.
     """
 
     name: str

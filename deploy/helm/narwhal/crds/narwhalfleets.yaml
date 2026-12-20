@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "843e1dc2005c7c1e23a5099dbcfb827446b9e720af2e33e709e46bfb334b5a40"
+    "narwhal-inference.com/schema-sha256": "9a53838161d8e3e48edb2aeb085794981fa663872b3e31137179423d432fb529"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -430,7 +430,7 @@ spec:
                       x-kubernetes-list-type: "atomic"
                     gpusPerEngine:
                       type: "integer"
-                      description: "Number of GPUs each engine uses, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. Engine backends lists the tensor-parallel sizes that each backend is tested at"
+                      description: "Number of GPUs each engine uses, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. The Engine backends reference lists the tested tensor-parallel sizes of each backend"
                       minimum: 1
                       maximum: 64
                     nodeCount:

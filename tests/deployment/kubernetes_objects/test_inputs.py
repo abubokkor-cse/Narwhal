@@ -91,6 +91,18 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
             },
             "engine-1 has tensor-parallel size 1, and engine-2 has tensor-parallel size 2",
         ),
+        (
+            {
+                "NARWHAL_KUBERNETES_NODE_COUNT": "1",
+                "NARWHAL_TENSOR_PARALLEL_SIZE": "2",
+                "NARWHAL_NODE_2_TENSOR_PARALLEL_SIZE": "1",
+            },
+            "engine-1 has tensor-parallel size 2, and engine-2 has tensor-parallel size 1",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_3_TENSOR_PARALLEL_SIZE": "1"},
+            "engine-3 has 2 GPUs at tensor-parallel size 1",
+        ),
     ],
     ids=[
         "namespace",
@@ -118,10 +130,24 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
         "fetch-without-tree",
         "sglang-without-engine-key",
         "engine-sizes-by-count",
+        "engine-sizes-on-one-node",
+        "engine-sizes-by-entry",
     ],
 )
 def test_inputs_names_each_input_the_controller_refuses(env, change, cause):
     assert any(cause in problem for problem in problems({**env, **change}))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"NARWHAL_KUBERNETES_NODE_COUNT": "1", "NARWHAL_GPUS_PER_ENGINE": "2"},
+        {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_5_TENSOR_PARALLEL_SIZE": "2"},
+    ],
+    ids=["one-node", "entry-at-the-shared-size"],
+)
+def test_inputs_accepts_engines_of_one_size(env, change):
+    inputs.inputs({**env, **change})
 
 
 def test_inputs_records_the_tree_digest_of_a_fetched_model(env):
