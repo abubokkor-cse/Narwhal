@@ -81,9 +81,9 @@ def not_ready_response(
         or router.failover_blocked
         or router.lifecycle_blocked
         or monitoring_degraded_reason(router)
+        or ("taking over" if router.taking_over and router.standby else "")
         or ("engine identity validation pending" if not router.lifecycle.identities_ready else "")
         or ("no available engines" if backend_unavailable else "")
-        or ("taking over" if router.taking_over else "")
         or "standby: the primary router is serving"
     )
     if backend_unavailable:

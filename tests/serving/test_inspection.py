@@ -78,6 +78,18 @@ async def test_readiness_names_the_first_cause_that_holds_the_router(
     assert (await client.get("/health")).json()["status"] == health
 
 
+async def test_a_router_validating_engines_after_a_takeover_stays_out_of_rotation(client, router):
+    # The load balancer keeps a router out of rotation while this reason is on /ready.
+    router.taking_over = True
+    router.lifecycle.identities_ready = False
+
+    ready = await client.get("/ready")
+
+    assert ready.status_code == 503
+    assert ready.json()["controls_fleet"] is True
+    assert ready.json()["reason"] == "engine identity validation pending"
+
+
 async def test_an_expired_lease_fences_the_router(build, connect):
     client = await connect(build(lease=FakeLease(valid=False)))
 
