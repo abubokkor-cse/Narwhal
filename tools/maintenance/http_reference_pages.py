@@ -395,8 +395,8 @@ INSPECTION = Page(
             )
             + "\n\n`reason` is the first of these that applies: a lease or takeover problem "
             "such as `lease renewal failed`, `shutting down`, a whole-wave drain, recovery or "
-            "restart, `monitoring degraded: <stage> <class>`, `shadowing`, `lease expired`, "
-            "`engine identity validation pending` and `no available engines`.",
+            "restart, `monitoring degraded: <stage> <class>`, `taking over`, `shadowing`, "
+            "`lease expired`, `engine identity validation pending` and `no available engines`.",
         ),
         Route(
             "GET",

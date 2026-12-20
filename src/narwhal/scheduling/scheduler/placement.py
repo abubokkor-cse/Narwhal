@@ -308,6 +308,10 @@ class GlobalScheduler:
         """Mean decode handoff delay in the last interval."""
         return self.monitor.mean_handoff_delay(inst.iid for inst in self.monitor.pool(Role.DECODE))
 
+    def slot_lead_s(self) -> float:
+        """Mean time a decode leg held its slot before prefill ended in the last interval."""
+        return self.monitor.mean_slot_lead(inst.iid for inst in self.monitor.pool(Role.DECODE))
+
     def prefill_load(self, inst: Instance) -> float:
         """Prefill load of an engine as a fraction of the TTFT target."""
         return costs.prefill_load(inst, monitor=self.monitor, profiles=self.profiles, slo=self.slo)

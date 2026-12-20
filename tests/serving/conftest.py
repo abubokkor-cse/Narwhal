@@ -229,6 +229,9 @@ def hold(router: Any, state: str) -> None:
     elif state == "fenced":
         router.standby = True
         router.failover_blocked = "lease renewal failed"
+    elif state == "taking-over":
+        router.standby = True
+        router.taking_over = True
     elif state == "wave":
         router.lifecycle_blocked = "whole-wave drain w1"
     elif state == "degraded":

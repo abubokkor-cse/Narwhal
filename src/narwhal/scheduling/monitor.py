@@ -162,6 +162,12 @@ def _lent_spans(
     return spans
 
 
+def _published_mean(windows: list[_Window]) -> float:
+    """Mean of the samples that the windows published, weighting each sample equally."""
+    count = sum(w.published_count for w in windows)
+    return math.fsum(w.published * w.published_count for w in windows) / count if count else 0.0
+
+
 class InstanceMonitor:
     """Track active requests, decode timing, and prefill timing for each engine."""
 
@@ -195,6 +201,7 @@ class InstanceMonitor:
         self.sequence_limit: Callable[[str], int] = lambda iid: 0
         self._windows: dict[str, _Window] = {}
         self._handoffs: dict[str, _Window] = {}
+        self._slot_leads: dict[str, _Window] = {}
         self._prefill_windows: dict[str, _PrefillWindow] = {}
         self._prefill_legs: dict[str, _PrefillLeg] = {}
         self._decode_tokens: dict[str, int] = {}
@@ -214,6 +221,7 @@ class InstanceMonitor:
         self._first_token_due: dict[str, tuple[str, float]] = {}
         self._calibrated: dict[str, float] = {}
         self._leg_began: dict[str, tuple[str, float]] = {}
+        self._decode_placed: dict[str, tuple[str, float]] = {}
         self._served_began: dict[str, float] = {}
         self._prefill_sent: dict[str, set[str]] = {}
         self.requests_sent: dict[str, int] = {}
@@ -224,6 +232,7 @@ class InstanceMonitor:
         self.instances[instance.iid] = instance
         self._windows[instance.iid] = _Window()
         self._handoffs[instance.iid] = _Window()
+        self._slot_leads[instance.iid] = _Window()
         self._prefill_windows[instance.iid] = _PrefillWindow()
         self._prices[instance.iid] = _PriceWindow(anchor=now, window_start=now)
         self._decode_tokens[instance.iid] = instance.decode_tokens()
@@ -248,6 +257,8 @@ class InstanceMonitor:
             self._calibrated.pop(rid, None)
         for rid in [rid for rid, (on, _) in self._leg_began.items() if on == iid]:
             del self._leg_began[rid]
+        for rid in [rid for rid, (on, _) in self._decode_placed.items() if on == iid]:
+            del self._decode_placed[rid]
         for rid in [rid for rid, leg in self._prefill_legs.items() if leg.iid == iid]:
             del self._prefill_legs[rid]
         self._served_began.pop(iid, None)
@@ -255,6 +266,7 @@ class InstanceMonitor:
             self._warm_at,
             self._windows,
             self._handoffs,
+            self._slot_leads,
             self._prefill_windows,
             self._prices,
             self._decode_tokens,
@@ -357,6 +369,7 @@ class InstanceMonitor:
                 self._stop_decoding(iid, replaced)
             self._share_prefill(iid, self._prefill_sent.get(iid, ()))
             inst.decode[request.rid] = request
+            self._decode_placed[request.rid] = (iid, self._clock())
             self._decode_tokens[iid] += request.length
             self._decode_ended.discard(request.rid)
             if 0 < self.sequence_limit(iid) < len(inst.decode):
@@ -479,6 +492,7 @@ class InstanceMonitor:
             self._last_token[rid] = now
             return
         prev = self._last_token.get(rid)
+        placed = self._decode_placed.pop(rid, None)
         if rid in self._untimed:
             pass
         elif prev is not None and rid in self._decode_started:
@@ -496,6 +510,10 @@ class InstanceMonitor:
                 # KV transfers can overlap it) or by a decode slot wait (first token past the
                 # calibrated limit).
                 self._handoffs[iid].add(now - prev)
+                # A leg holds its slot before prefill ends (`prev`) only when the router places it
+                # first, as with a concurrent connector.
+                lead = prev - placed[1] if placed is not None and placed[0] == iid else 0.0
+                self._slot_leads[iid].add(max(0.0, lead))
         if rid not in self._decode_started:
             began = self._leg_began.pop(rid, None)
             if began is not None and began[0] == iid:
@@ -533,6 +551,8 @@ class InstanceMonitor:
             self._calibrated.pop(rid, None)
         if self._leg_began.get(rid, (iid,))[0] == iid:
             self._leg_began.pop(rid, None)
+        if self._decode_placed.get(rid, (iid,))[0] == iid:
+            self._decode_placed.pop(rid, None)
         leg = self._prefill_legs.get(rid)
         if leg is not None and leg.iid == iid:
             del self._prefill_legs[rid]
@@ -769,13 +789,11 @@ class InstanceMonitor:
 
     def mean_handoff_delay(self, iids: Iterable[str]) -> float:
         """Mean handoff delay in the last closed interval."""
-        windows = [self._handoffs[iid] for iid in iids]
-        handoffs = sum(w.published_count for w in windows)
-        return (
-            math.fsum(w.published * w.published_count for w in windows) / handoffs
-            if handoffs
-            else 0.0
-        )
+        return _published_mean([self._handoffs[iid] for iid in iids])
+
+    def mean_slot_lead(self, iids: Iterable[str]) -> float:
+        """Mean time a decode leg held its slot before prefill ended in the last closed interval."""
+        return _published_mean([self._slot_leads[iid] for iid in iids])
 
     def stalled_gap(self, iid: str) -> float:
         """Longest time since the last token among the running streams of an engine."""
@@ -808,7 +826,7 @@ class InstanceMonitor:
                 correction_alpha=self.prefill_correction_alpha,
                 correction_min_samples=self.prefill_correction_min_samples,
             )
-        for h in self._handoffs.values():
+        for h in (*self._handoffs.values(), *self._slot_leads.values()):
             h.published = h.total_s / h.count if h.count else 0.0
             h.published_count = h.count
             h.total_s, h.count = 0.0, 0

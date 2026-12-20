@@ -25,6 +25,15 @@ def price(model, clock, **kwargs):
     return model.estimate(clock(), window_s=60.0, step_s=1.0, **kwargs)
 
 
+def short_output_demand(scheduler, clock):
+    """Decode demand of 100 arrivals with 4-token outputs in 10 s."""
+    model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
+    clock.advance(10.0)
+    for _ in range(100):
+        model.saw_arrival(100, wanted_len=4)
+    return price(model, clock)[1]
+
+
 def test_prefill_demand_is_the_batched_prefill_time_per_second(model, clock):
     for _ in range(5):
         model.saw_arrival(1000)
@@ -139,6 +148,37 @@ def test_a_measured_handoff_raises_decode_demand_for_short_outputs(model, clock,
 
     assert model.scheduler.handoff_s() == 0.0
     assert measured > 4 * unmeasured > 0.0
+
+
+@pytest.mark.parametrize(
+    ("lead", "slot_lead", "wait_s"),
+    [(0.5, 0.5, 0.75), (None, 0.0, 0.25)],
+    ids=["concurrent", "sequential"],
+)
+def test_decode_demand_counts_the_slot_from_decode_placement(
+    build, clock, request_for, lead, slot_lead, wait_s
+):
+    scheduler = build("PPD")
+    monitor = scheduler.monitor
+    for n, handoff in enumerate((0.0, 0.25)):
+        leg = request_for(f"r{n}", phase="decode")
+        monitor.dispatched("p0", request_for(f"r{n}"))
+        if lead is not None:
+            monitor.dispatched("d2", leg)
+            clock.advance(lead)
+        monitor.first_token("p0", f"r{n}")
+        if lead is None:
+            monitor.dispatched("d2", leg)
+        clock.advance(handoff)
+        monitor.output_token("d2", f"r{n}")
+    monitor.roll_interval()
+    reference = build("PPD")
+    reference.handoff_s = lambda: wait_s
+
+    measured = short_output_demand(scheduler, clock)
+
+    assert (scheduler.slot_lead_s(), scheduler.handoff_s()) == pytest.approx((slot_lead, 0.25))
+    assert measured == pytest.approx(short_output_demand(reference, clock))
 
 
 def test_decode_demand_is_incomplete_without_an_output_estimate(model, clock):

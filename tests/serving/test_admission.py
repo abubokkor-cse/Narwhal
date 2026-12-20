@@ -137,6 +137,7 @@ async def test_a_body_over_max_request_bytes_answers_413(build, connect, make_co
     [
         ("standby", "standby", "standby: the primary router is serving"),
         ("fenced", "standby", "lease renewal failed"),
+        ("taking-over", "not_ready", "taking over"),
         ("wave", "not_ready", "whole-wave drain w1"),
         ("degraded", "not_ready", "monitoring degraded: health RuntimeError"),
         ("no-engines", "backend_unavailable", "no available engines"),

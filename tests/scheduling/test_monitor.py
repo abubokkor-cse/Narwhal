@@ -46,6 +46,26 @@ def stream(monitor, clock, request_for):
     return run
 
 
+@pytest.fixture
+def hand_off(monitor, clock, request_for):
+    """Helper that places a decode leg on d1 `lead` s before its prefill on p0 ends, or after it."""
+
+    def run(rid: str, lead: float | None, *, calibrated_s: float | None = None) -> None:
+        leg = request_for(rid, 100, "decode", prefill_instance="p0")
+        monitor.dispatched("p0", request_for(rid, 100))
+        if lead is not None:
+            monitor.dispatched("d1", leg)
+            clock.advance(lead)
+        monitor.first_token("p0", rid)
+        if lead is None:
+            monitor.dispatched("d1", leg)
+        monitor.leg_started("d1", rid, 2.0, calibrated_s=calibrated_s)
+        clock.advance(0.2)
+        monitor.output_token("d1", rid)
+
+    return run
+
+
 def test_dispatched_prefill_is_resident_until_the_first_token(monitor, request_for):
     changes = []
     monitor.on_capacity_change = lambda: changes.append(1)
@@ -115,6 +135,56 @@ def test_cold_start_leaves_out_the_next_handoff_of_a_warm_engine(monitor, stream
     monitor.roll_interval()
 
     assert monitor.handoff_delay("d1") == 1.0
+
+
+@pytest.mark.parametrize(
+    ("lead", "slot_lead"), [(0.5, 0.5), (None, 0.0)], ids=["concurrent", "sequential"]
+)
+def test_slot_lead_is_the_time_a_decode_leg_holds_its_slot_before_prefill_ends(
+    monitor, stream, hand_off, lead, slot_lead
+):
+    stream("r0", [0.1])
+    hand_off("r1", lead)
+
+    monitor.roll_interval()
+
+    assert monitor.mean_slot_lead(["d1", "d2"]) == pytest.approx(slot_lead)
+    assert monitor.handoff_delay("d1") == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("cause", ["cold", "late"])
+def test_slot_lead_leaves_out_the_handoffs_that_handoff_delay_leaves_out(
+    monitor, stream, hand_off, cause
+):
+    if cause == "late":
+        stream("r0", [0.1])
+    hand_off("r1", 0.5, calibrated_s=0.1 if cause == "late" else None)
+    hand_off("r2", 0.3)
+
+    monitor.roll_interval()
+
+    assert monitor.mean_slot_lead(["d1"]) == pytest.approx(0.3)
+    assert monitor.handoff_delay("d1") == pytest.approx(0.2)
+
+
+def test_slot_lead_counts_from_the_last_decode_placement(monitor, clock, stream, request_for):
+    stream("r0", [0.1], on="d2")
+    leg = request_for("r1", 100, "decode", prefill_instance="p0")
+    monitor.dispatched("p0", request_for("r1", 100))
+    monitor.dispatched("d1", leg)
+    clock.advance(0.3)
+    monitor.dispatched("d2", leg)
+    clock.advance(0.5)
+    monitor.first_token("p0", "r1")
+    monitor.leg_started("d2", "r1", 2.0)
+    clock.advance(0.2)
+    monitor.output_token("d2", "r1")
+
+    monitor.roll_interval()
+
+    assert monitor.mean_slot_lead(["d2"]) == pytest.approx(0.5)
+    # A sample on d1, even of zero, would pull the mean of both engines below 0.5.
+    assert monitor.mean_slot_lead(["d1", "d2"]) == pytest.approx(0.5)
 
 
 def test_a_quiet_interval_keeps_the_published_gap(monitor, stream):

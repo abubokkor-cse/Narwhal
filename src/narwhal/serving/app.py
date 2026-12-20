@@ -319,6 +319,7 @@ def create_app(
             or ("shutting down" if router.stopping else "")
             or router.lifecycle_blocked
             or monitoring_degraded_reason(router)
+            or ("taking over" if router.taking_over and router.standby else "")
             or ("shadowing" if router.standby else "")
             or ("lease expired" if not controls_fleet(router) else "")
             or (
