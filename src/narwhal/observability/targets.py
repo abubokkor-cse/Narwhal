@@ -13,6 +13,30 @@ if TYPE_CHECKING:
     from ..config import EngineSpec, FleetConfig
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_ATTESTATION_SUFFIX = "/v1/attestation"
+
+
+def _format_target(url) -> str:
+    """Format host:port for Prometheus HTTP SD, preserving IPv6 brackets and default ports."""
+    hostname = url.hostname
+    if not hostname:
+        return url.netloc.rpartition("@")[2]
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    port = url.port if url.port is not None else _DEFAULT_PORTS.get(url.scheme.lower())
+    return f"{host}:{port}" if port is not None else host
+
+
+def _attestation_metrics_path(attestation_path: str) -> str:
+    """Join any path prefix before /v1/attestation with the sidecar metrics path."""
+    trimmed = attestation_path.rstrip("/")
+    if trimmed.endswith(_ATTESTATION_SUFFIX):
+        prefix = trimmed[: -len(_ATTESTATION_SUFFIX)].rstrip("/")
+    else:
+        prefix = trimmed
+    return f"{prefix}{ENGINE_METRICS_PATH}"
+
+
 def scrape_targets(cfg: FleetConfig, engines: Iterable[EngineSpec]) -> list[dict[str, Any]]:
     """Prometheus targets per engine, routed via sidecar when auth is required."""
     backend = load_backend(cfg.backend)
@@ -22,10 +46,11 @@ def scrape_targets(cfg: FleetConfig, engines: Iterable[EngineSpec]) -> list[dict
         url = urlsplit(spec.url)
         path = url.path.rstrip("/") + backend.metrics.path
         if through_sidecar and spec.attestation_url:
-            url, path = urlsplit(spec.attestation_url), ENGINE_METRICS_PATH
+            url = urlsplit(spec.attestation_url)
+            path = _attestation_metrics_path(url.path)
         groups.append(
             {
-                "targets": [url.netloc.rpartition("@")[2]],
+                "targets": [_format_target(url)],
                 "labels": {
                     "iid": spec.iid,
                     "backend": cfg.backend,

@@ -72,3 +72,53 @@ def test_an_engine_is_scraped_directly_otherwise(backend, key_env, engine):
 
     assert group["targets"] == ["10.0.0.5:8000"]
     assert group["labels"]["__metrics_path__"] == "/metrics"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected_target", "expected_scheme", "expected_path"),
+    [
+        ("http://engine.example.com/prefix/", "engine.example.com:80", "http", "/prefix/metrics"),
+        ("https://engine.example.com/prefix", "engine.example.com:443", "https", "/prefix/metrics"),
+        ("http://[fd00::1]:8001", "[fd00::1]:8001", "http", "/metrics"),
+        ("https://[fd00::1]/base", "[fd00::1]:443", "https", "/base/metrics"),
+        ("https://user:pass@[fd00::1]/api", "[fd00::1]:443", "https", "/api/metrics"),
+    ],
+)
+def test_scrape_targets_handles_default_ports_and_ipv6(
+    url, expected_target, expected_scheme, expected_path
+):
+    config = fleet("vllm", "", EngineSpec("e0", url))
+
+    [group] = scrape_targets(config, config.engines)
+
+    assert group["targets"] == [expected_target]
+    assert group["labels"]["__scheme__"] == expected_scheme
+    assert group["labels"]["__metrics_path__"] == expected_path
+
+
+@pytest.mark.parametrize(
+    ("attestation_url", "expected_target", "expected_path"),
+    [
+        (
+            "https://engine.example.com/proxy/v1/attestation",
+            "engine.example.com:443",
+            f"/proxy{ENGINE_METRICS_PATH}",
+        ),
+        (
+            "https://[fd00::2]/edge/v1/attestation/",
+            "[fd00::2]:443",
+            f"/edge{ENGINE_METRICS_PATH}",
+        ),
+    ],
+)
+def test_sidecar_targets_preserve_attestation_prefix_and_default_port(
+    attestation_url, expected_target, expected_path
+):
+    engine = EngineSpec("e0", "http://10.0.0.5:8000", attestation_url=attestation_url)
+    config = fleet("sglang", "ENGINE_KEY", engine)
+
+    [group] = scrape_targets(config, config.engines)
+
+    assert group["targets"] == [expected_target]
+    assert group["labels"]["__scheme__"] == "https"
+    assert group["labels"]["__metrics_path__"] == expected_path
