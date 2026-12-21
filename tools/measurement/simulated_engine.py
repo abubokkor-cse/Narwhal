@@ -97,16 +97,27 @@ class DecodeStream:
         max_tokens: int,
         return_token_ids: bool,
         include_usage: bool,
+        chat: bool = False,
     ) -> None:
-        identity = b'data: {"id":%s,"object":"text_completion","created":%d,"model":%s' % (
-            compact("cmpl-" + request_id),
+        self._chat = chat
+        prefix = "chatcmpl-" if chat else "cmpl-"
+        obj_name = "chat.completion.chunk" if chat else "text_completion"
+        identity = b'data: {"id":%s,"object":"%s","created":%d,"model":%s' % (
+            compact(prefix + request_id),
+            obj_name.encode(),
             created,
             compact(model),
         )
-        self._frame = identity.replace(b"%", b"%%") + (
-            b',"choices":[{"index":0,"text":" t%d","logprobs":null,"finish_reason":%s,'
-            b'"stop_reason":null,"prompt_token_ids":%s,"token_ids":%s}]}\n\n'
-        )
+        if chat:
+            self._frame = identity.replace(b"%", b"%%") + (
+                b',"choices":[{"index":0,"delta":{%s"content":" t%d"},'
+                b'"finish_reason":%s}]}\n\n'
+            )
+        else:
+            self._frame = identity.replace(b"%", b"%%") + (
+                b',"choices":[{"index":0,"text":" t%d","logprobs":null,"finish_reason":%s,'
+                b'"stop_reason":null,"prompt_token_ids":%s,"token_ids":%s}]}\n\n'
+            )
         self._prompt = compact(prompt_ids) if return_token_ids else b"null"
         self._ids = return_token_ids
         self._next = 0
@@ -138,9 +149,13 @@ class DecodeStream:
         return list(self._tail)
 
     def _token(self, i: int) -> bytes:
+        finish = b'"length"' if i == self._count - 1 else b"null"
+        if self._chat:
+            role = b'"role":"assistant",' if i == 0 else b""
+            return self._frame % (role, i % 10, finish)
         return self._frame % (
             i % 10,
-            b'"length"' if i == self._count - 1 else b"null",
+            finish,
             self._prompt if i == 0 else b"null",
             TOKEN_IDS[i % 1000] if self._ids else b"null",
         )
@@ -616,7 +631,11 @@ class SimulatedEngine:
             return identity
         if route == ("GET", "/metrics"):
             return Reply(200, METRICS_TYPE, self.metrics())
-        if route not in (("POST", "/tokenize"), ("POST", "/v1/completions")):
+        if route not in (
+            ("POST", "/tokenize"),
+            ("POST", "/v1/completions"),
+            ("POST", "/v1/chat/completions"),
+        ):
             return error(404, "not found", "NotFoundError")
         try:
             payload = json.loads(body)
@@ -640,12 +659,13 @@ class SimulatedEngine:
         refused = await self.wire.admit(self, payload)
         if refused is not None:
             return refused
+        chat = path == "/v1/chat/completions"
         rid = self.wire.request_id(headers, payload) or uuid.uuid4().hex
         if payload.get("stream"):
-            return self.decode(rid, payload)
-        return await self.prefill(rid, payload)
+            return self.decode(rid, payload, chat=chat)
+        return await self.prefill(rid, payload, chat=chat)
 
-    def decode(self, rid: str, payload: dict[str, Any]) -> Reply:
+    def decode(self, rid: str, payload: dict[str, Any], *, chat: bool = False) -> Reply:
         """Reply that opens a decode stream for a streaming completion."""
         refused = self.wire.decode_error(payload)
         if refused is not None:
@@ -664,10 +684,11 @@ class SimulatedEngine:
                 max_tokens=max_tokens,
                 return_token_ids=bool(payload.get("return_token_ids")),
                 include_usage=bool((payload.get("stream_options") or {}).get("include_usage")),
+                chat=chat,
             ),
         )
 
-    async def prefill(self, rid: str, payload: dict[str, Any]) -> Reply:
+    async def prefill(self, rid: str, payload: dict[str, Any], *, chat: bool = False) -> Reply:
         """Reply to a prefill request after the configured prefill time."""
         self.prefilling += 1
         self.peak["prefill"] = max(self.peak["prefill"], self.prefilling)
@@ -676,7 +697,28 @@ class SimulatedEngine:
         finally:
             self.prefilling -= 1
         prompt = len(tokenize(payload))
-        reply: dict[str, Any] = {
+        if chat:
+            reply: dict[str, Any] = {
+                "id": f"chatcmpl-{rid}",
+                "object": "chat.completion",
+                "created": int(time.time()),
+                "model": payload.get("model", ""),
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": " t0"},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": prompt,
+                    "total_tokens": prompt + 1,
+                    "completion_tokens": 1,
+                },
+                **self.wire.prefill_fields(self, rid, payload, prompt),
+            }
+            return Reply(200, body=compact(reply))
+        reply = {
             "id": f"cmpl-{rid}",
             "object": "text_completion",
             "created": int(time.time()),
