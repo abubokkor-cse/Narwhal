@@ -73,8 +73,12 @@ class Dispatcher:
             live = router.scheduler.live_instances()
             base = exclude() if exclude is not None else set()
             # Stale paths are judged before seat limits, so a request waits for a seat on a fresh
-            # decode engine instead of taking a stale path.
-            base = base | router.scheduler.stale_decode_engines(request, base)
+            # engine instead of taking a stale path.
+            base = (
+                base
+                | router.scheduler.stale_prefill_engines(request, base)
+                | router.scheduler.stale_decode_engines(request, base)
+            )
             full = {
                 inst.iid
                 for inst in router.scheduler.role_pool(role, live)

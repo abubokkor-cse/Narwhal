@@ -79,3 +79,36 @@ async def test_a_refresh_outlasts_the_kv_releases_of_its_decode_engine(releasing
     assert not router.stale_handoff("p0", "d0")
     assert router.transfer_refresh.held is None
     assert "d0" in {inst.iid for inst in router.scheduler.live_instances()}
+
+
+async def test_sole_decode_engine_stays_in_placement_while_another_producer_is_fresh(make_router):
+    specs = [
+        EngineSpec("p0", "http://p0:8000", Role.PREFILL),
+        EngineSpec("p1", "http://p1:8000", Role.PREFILL),
+        EngineSpec("d0", "http://d0:8000", Role.DECODE),
+    ]
+    router = make_router(
+        httpx.MockTransport(Releasing(0)), engines=specs, backend="sglang", connector="mooncake"
+    )
+    assert await router.refresh_transfer_state("d0") is None
+    assert await router.switch_role("p1", Role.PREFILL) is None
+    router.monitor.instances["d0"].decode["r1"] = Request("r1", 8)
+
+    refresh_consumers(router)
+
+    assert router.transfer_refresh.held is None
+    assert "d0" in {inst.iid for inst in router.scheduler.live_instances()}
+
+
+async def test_clearing_a_held_decode_engine_notifies_the_dispatcher(releasing, monkeypatch):
+    router, _ = releasing(refusals=0)
+    router.monitor.instances["d0"].decode["r1"] = Request("r1", 8)
+    refresh_consumers(router)
+    assert router.transfer_refresh.held == "d0"
+    notified = []
+    monkeypatch.setattr(router.dispatcher, "notify", lambda: notified.append(True))
+    router.scheduler.eject("p0", "liveness")
+
+    refresh_consumers(router)
+
+    assert (router.transfer_refresh.held, notified) == (None, [True])

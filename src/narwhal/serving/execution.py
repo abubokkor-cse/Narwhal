@@ -389,10 +389,12 @@ def price_waiting(state: RequestLifecycle) -> float | None:
     if router.cfg.admission != "predictive" or state.attempts:
         return None
     scheduler = router.scheduler
-    live = scheduler.live_instances(exclude=state.failed_engines["prefill"])
     probation = scheduler.health.probation_set() if scheduler.health is not None else None
     phase, req.phase = req.phase, Phase.PREFILL
     try:
+        failed = state.failed_engines["prefill"]
+        stale = scheduler.stale_prefill_engines(req, failed)
+        live = scheduler.live_instances(exclude=failed | stale)
         candidates, borrowed = scheduler.prefill_pool(req, live)
         if not candidates:
             return None

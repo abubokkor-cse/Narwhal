@@ -467,6 +467,16 @@ class GlobalScheduler:
         held = {inst.iid for inst in pool if stale(producer, inst.iid)}
         return held if any(inst.iid not in held | {producer} for inst in pool) else set()
 
+    def stale_prefill_engines(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
+        """Prefill engines without a fresh decode consumer, while a fresh one remains."""
+        if self.stale_handoff is None or request.phase is not Phase.PREFILL or request.single_leg:
+            return set()
+        pool = self.role_pool(Role.PREFILL, self.live_instances(exclude=set(exclude)))
+        if self.builds is not None:
+            pool = self.decodable(pool)
+        fresh = {inst.iid for inst in self._fresh_producers(pool)}
+        return {inst.iid for inst in pool} - fresh
+
     def has_fresh_consumer(self, producer: str, decodes: list[Instance]) -> bool:
         """Whether another decode engine has a fresh handoff from a prefill engine."""
         stale = self.stale_handoff

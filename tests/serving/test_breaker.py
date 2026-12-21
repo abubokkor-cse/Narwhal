@@ -424,6 +424,43 @@ async def test_the_only_decode_engine_keeps_serving_after_a_peer_moves_to_prefil
     assert [host for host, path, _ in engines.requests if path == "/v1/completions"] == ["p0", "d0"]
 
 
+@pytest.mark.parametrize("predictive", [False, True], ids=["open", "predictive"])
+async def test_a_request_waits_for_a_fresh_prefill_seat_instead_of_a_stale_producer(
+    sglang, engines, predictive
+):
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
+    client, router = await sglang(
+        SPARE_PREFILL, serving=serving, admission="predictive" if predictive else "open"
+    )
+    await probe_then_restart_role(router, engines, ["d0"])
+    long_prompt = {"prompt": "x" * 60_000, "max_tokens": 4}
+    first_release = asyncio.Event()
+    engines.queue("p0", first_release)
+    first = asyncio.create_task(client.post("/v1/completions", json=long_prompt))
+    await engines.arrived(2)
+    refresh_consumers(router)
+
+    second = asyncio.create_task(client.post("/v1/completions", json=long_prompt))
+    await anyio.wait_all_tasks_blocked()
+    assert not engines.legs("p1")
+    if predictive:
+        assert (await asyncio.wait_for(second, 1.0)).status_code == 429
+        first_release.set()
+        assert (await asyncio.wait_for(first, 1.0)).status_code == 200
+        return
+
+    assert not second.done()
+    first_release.set()
+    responses = await asyncio.wait_for(asyncio.gather(first, second), 1.0)
+    assert [r.status_code for r in responses] == [200, 200]
+    assert [host for host, path, _ in engines.requests if path == "/v1/completions"] == [
+        "p0",
+        "d0",
+        "p0",
+        "d0",
+    ]
+
+
 @pytest.mark.parametrize("role", [Role.DECODE, Role.PREFILL], ids=["decode", "prefill"])
 async def test_a_queued_request_waits_for_an_idle_sole_role_switch_to_finish(sglang, engines, role):
     serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
