@@ -2,14 +2,14 @@
 # The narwhal-host entry point refuses a remapped user namespace and a writable /dev, so mount the
 # host's /dev read-only.
 
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
+FROM python:3.15-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS build
 WORKDIR /src
 COPY . .
 RUN python tools/maintenance/install_pinned.py --no-cache build setuptools \
  && python -m build --wheel --no-isolation
 
 # Tarballs, because the trixie packages of perftest and iperf3 are older.
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS tools
+FROM python:3.15-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS tools
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential autoconf automake libtool \
       pkg-config libibverbs-dev librdmacm-dev libibumad-dev libpci-dev \
@@ -25,7 +25,7 @@ RUN tar xzf iperf-3.22.1.tar.gz && cd iperf-3.22.1 \
 RUN tar xzf perftest-26.07.8-0.157.ga31f9ea.tar.gz && cd perftest-26.07.8 \
  && ./configure --prefix=/opt/tools && make -j"$(nproc)" && make install
 
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS host
+FROM python:3.15-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS host
 # Docker's signing key fingerprint: 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88.
 ARG DOCKER_CLI=5:29.10.1-1~debian.13~trixie
 ARG COMPOSE=5.8.1-1~debian.13~trixie
@@ -53,7 +53,7 @@ WORKDIR /home/narwhal
 ENTRYPOINT ["python3", "-I", "-m", "narwhal.deployment.host_image"]
 CMD ["narwhal-engine", "--help"]
 
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS narwhal
+FROM python:3.15-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS narwhal
 RUN groupadd --system --gid 10001 narwhal \
  && useradd --system --uid 10001 --gid 10001 --create-home narwhal
 COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /src/tools/maintenance/install_pinned.py /tmp/

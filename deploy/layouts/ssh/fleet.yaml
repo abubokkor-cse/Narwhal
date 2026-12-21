@@ -85,4 +85,4 @@ spec:
     # From: the installed Narwhal's release
     version: "1.0.0"
     # From: the SHA-256 of the release manifest
-    manifestSha256: "d4417e420dc51feaa56f00270961fa84c3746e3d065b2707f6c2536dbb3b3ef8"
+    manifestSha256: "44a025ea9280a9f71ccc2cd659dc35075b1d86ea26c713fbecb80bf6091300a9"

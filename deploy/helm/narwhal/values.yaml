@@ -2,7 +2,7 @@
 images:
   narwhal: ""
   host: ""
-  haproxy: "haproxy:3.4-alpine@sha256:6e95fb84d945cac83ce618e2223dee6ce2fca126f87c20e5186cd131c773d642"
+  haproxy: "haproxy:3.4-alpine@sha256:eb760ad68bff4bef110822057c299adf13919dcf21bcd4883e16516e8c7f9388"
   # Used when the fleet names no spec.engines.image.
   engines:
     vllm: "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"

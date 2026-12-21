@@ -81,7 +81,7 @@ ENGINE_IMAGE = (
 ENGINE_BINARY = "/app/llama-server"
 HAPROXY_IMAGE = (
     "docker.io/library/haproxy@sha256:"
-    "6e95fb84d945cac83ce618e2223dee6ce2fca126f87c20e5186cd131c773d642"
+    "eb760ad68bff4bef110822057c299adf13919dcf21bcd4883e16516e8c7f9388"
 )
 TEMPLATE = ROOT / "src" / "narwhal" / "dev" / "direct-ernie45-03b-v1.json"
 MODEL_CACHE = ROOT / "local" / "cache" / "chart-e2e"
