@@ -46,4 +46,5 @@ def backend() -> EngineBackend:
             "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5"
             "@sha256:f3b53b04cc781ddfe5c6918a95c6a1e1c85c22cbdc99dadd8949f8b10dee8c61"
         ),
+        tested_tensor_parallel=(1, 2, 4),
     )

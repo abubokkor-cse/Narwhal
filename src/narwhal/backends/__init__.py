@@ -26,7 +26,7 @@ DECODE_REPEATS_SUMMARY = "1 for SGLang and 3 for the other supported backends"
 
 @dataclass(frozen=True)
 class EngineBackend:
-    """Dialect, connectors, identity reader, metrics, and launcher for one engine backend."""
+    """Dialect, connectors, identity reader, metrics, launcher, and capabilities for a backend."""
 
     name: str
     label: str
@@ -44,6 +44,7 @@ class EngineBackend:
     context_shortfall: int = 0
     decode_repeats: int | None = None
     tested_image: str = ""
+    tested_tensor_parallel: tuple[int, ...] = ()
     launch_defaults: tuple[tuple[str, str], ...] = ()
     api_key_reason: str = ""
     media_domains: bool = False

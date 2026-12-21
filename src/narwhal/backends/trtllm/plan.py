@@ -48,7 +48,16 @@ MANAGED_ENV = {
     "NARWHAL_TRTLLM_TRANSFER_PORT",
     "NARWHAL_TRTLLM_API_KEY",
 }
-ENV_PREFIXES = ("TRTLLM_", "TLLM_", "UCX_", "NIXL_", "NCCL_", "PYTORCH_", "SAFETENSORS_")
+ENV_PREFIXES = (
+    "TRTLLM_",
+    "TLLM_",
+    "UCX_",
+    "NIXL_",
+    "NCCL_",
+    "PYTORCH_",
+    "TORCH_SYMM_MEM_",
+    "SAFETENSORS_",
+)
 SETTINGS = LaunchSettings(
     entrypoint=("-m", "launch_engine", "serve"),
     model_flag="serve",

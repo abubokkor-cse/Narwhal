@@ -83,7 +83,7 @@ into `runtime.context_length` of every engine as a number:
 | `TRANSFER_DEVICES` | `[]`, or the HCA verbs device discovered for `ucx_rdma` | All | JSON array written to `transfer.devices`. |
 | `MODEL_CONFIG_SHA256` | Unset | All | Expected SHA-256 of the checkpoint's `config.json`. Discovery fails on mismatch. |
 
-When `spec.engines.gpusPerEngine` is set, each `GPU_IDS` entry must list exactly that many IDs. All GPUs assigned to one engine must be the same product, and engines on the same host cannot share a GPU.
+When `spec.engines.gpusPerEngine` is set, each `GPU_IDS` entry must list exactly that many IDs. All GPUs assigned to one engine must be the same product, and engines on the same host cannot share a GPU. `narwhal deploy plan` refuses engines with different GPU counts or tensor-parallel sizes.
 
 Discovery adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. From SGLang 0.5.23, it adds `--decode-attention-backend flashinfer`. From 1.0.0, it sets `--prefill-attention-backend` to `trtllm_mha` on [Blackwell GPUs](../../integrations/sglang.md#attention-backends-and-page-size), or `flashinfer` elsewhere and at `BLOCK_SIZE` 1. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
@@ -173,7 +173,7 @@ These fields are common to the three backends:
 
 `narwhal deploy` refuses a document whose engines differ in `backend`, `model_dtype` or `kv_cache_dtype`.
 
-`extra_args` cannot repeat a flag already controlled by another launch document field. Each `environment` name uses uppercase letters, digits, and underscores, with single-line values. Names must match a backend prefix or be `LD_LIBRARY_PATH` or `PYTHONPATH`. Names cannot match launcher-owned variables or contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY`, or `SSH`.
+`extra_args` cannot repeat a flag already controlled by another launch document field. Each `environment` name uses uppercase letters, digits, and underscores, with single-line values. Names must start with `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_`, `TORCH_SYMM_MEM_`, `SAFETENSORS_`, or a backend prefix, or be `LD_LIBRARY_PATH` or `PYTHONPATH`. Names cannot match launcher-owned variables or contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY`, or `SSH`.
 
 The launcher owns these variables for every backend and refuses them in `environment`: `CUDA_VISIBLE_DEVICES`, `UCX_NET_DEVICES`, `UCX_TLS`, `UCX_SHM_DEVICES` and `UCX_TCP_PORT_RANGE`. The vLLM launcher also owns `ROCR_VISIBLE_DEVICES`.
 
@@ -200,7 +200,7 @@ The launcher owns these variables for every backend and refuses them in `environ
 
 From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can open an NVIDIA IMEX channel, and keeps a fixed cache under NIXL otherwise. `--no-enable-extensible-kv-cache` keeps it fixed on every host.
 
-Environment prefixes: `VLLM_`, `UCX_`, `NIXL_`, `ROCM_`, `HIP_`, `HSA_`, `AITER_`, `PYTORCH_` and `SAFETENSORS_`. A name that contains `SKIP_COMPAT` is refused. The launcher also owns `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT`, `VLLM_API_KEY`, `VLLM_MEDIA_CONNECTOR` and `VLLM_MEDIA_URL_ALLOW_REDIRECTS`.
+Environment prefixes: `VLLM_`, `ROCM_`, `HIP_`, `HSA_` and `AITER_`. A name that contains `SKIP_COMPAT` is refused. The launcher also owns `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT`, `VLLM_API_KEY`, `VLLM_MEDIA_CONNECTOR` and `VLLM_MEDIA_URL_ALLOW_REDIRECTS`.
 
 Discovery sets `media_domains` from `spec.serving.mediaDomains`. In a document written by hand, copy the hosts from `serving.media_domains` in the router fleet file. The launcher sets `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`, so an allowed host cannot redirect an engine to another host, and `VLLM_MEDIA_CONNECTOR=http`, the connector that checks the list. See [Media URLs](../../concepts/security.md#media-urls).
 
@@ -224,16 +224,17 @@ SGLang can cap running requests below `max_sequences`. See [Sequence limit](../.
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend`, `--prefill-attention-backend`, `--nccl-port` |
-| Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
+| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend`, `--prefill-attention-backend`, `--flashinfer-allreduce-fusion-backend`, `--nccl-port` |
+| Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule`, `--enforce-disable-flashinfer-allreduce-fusion` |
 
-Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
+Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_` and `MC_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
 Narwhal rejects these SGLang combinations before launch:
 
 - `--chunked-prefill-size` not divisible by `block_size`.
 - `--mamba-radix-cache-strategy no_buffer` above `block_size` `1`.
 - Any attention backend SGLang launches at another page size, such as `trtllm_mha` at `block_size` `1`.
+- `--flashinfer-allreduce-fusion-backend` together with `--enforce-disable-flashinfer-allreduce-fusion`.
 
 An SGLang engine takes a model directory. A model file is refused.
 
@@ -261,7 +262,7 @@ SGLang requires an admin key to change an engine's role. Narwhal supplies the en
 | With a value | `--free_gpu_memory_fraction`, `--max_num_tokens`, `--reasoning_parser`, `--tool_parser`, `--chat_template` |
 | Flags | `--trust_remote_code` |
 
-The launcher passes `--max_num_tokens 8192` unless `extra_args` contains the option. Environment prefixes: `TRTLLM_`, `TLLM_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `TRTLLM_UCX_INTERFACE`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT` and `NARWHAL_TRTLLM_API_KEY`.
+The launcher passes `--max_num_tokens 8192` unless `extra_args` contains the option. Environment prefixes: `TRTLLM_` and `TLLM_`. The launcher also owns `TRTLLM_UCX_INTERFACE`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT` and `NARWHAL_TRTLLM_API_KEY`.
 
 Structured output requires `guided_decoding`. If `xgrammar` doesn't support the model's tokenizer, or the model directory doesn't include one, the engine fails to start. Set `guided_decoding` to `false` for those models. The engine then ignores `response_format`.
 

@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 
@@ -20,6 +20,9 @@ from ...types import Role
 from ..tasks import cancel_tasks
 
 COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
+PEER_REJECT_GRACE_S = 0.1
+PeerResult = tuple[int, str]
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -37,21 +40,113 @@ def origin(url: str | httpx.URL) -> str:
     return f"{parsed.scheme}://{parsed.host}:{parsed.port}"
 
 
+def _peer_error(peer_url: str, status: int, detail: str) -> httpx.RemoteProtocolError:
+    suffix = f": {detail}" if detail else ""
+    return httpx.RemoteProtocolError(f"peer leg failed on {peer_url} ({status}){suffix}")
+
+
+def _peer_exception(
+    peer: asyncio.Task[PeerResult], peer_url: str, *, allow_4xx: bool = False
+) -> BaseException | None:
+    if peer.cancelled():
+        return None
+    if (exc := peer.exception()) is not None:
+        return exc
+    status, detail = peer.result()
+    if status >= 500 or (not allow_4xx and status != 200):
+        return _peer_error(peer_url, status, detail)
+    return None
+
+
+async def _next_part(iterator: AsyncIterator[bytes]) -> bytes:
+    return await iterator.__anext__()
+
+
+async def _await_with_peer(
+    work: Coroutine[Any, Any, T],
+    peer: asyncio.Task[PeerResult],
+    peer_url: str,
+    *,
+    grace_4xx: bool = False,
+) -> T:
+    if peer.done():
+        exc = _peer_exception(peer, peer_url, allow_4xx=grace_4xx)
+        if exc is not None:
+            work.close()
+            raise exc
+        if not grace_4xx or peer.cancelled() or peer.result()[0] == 200:
+            return await work
+    own_task = asyncio.create_task(work)
+    try:
+        if not peer.done():
+            done, _ = await asyncio.wait((own_task, peer), return_when=asyncio.FIRST_COMPLETED)
+            if own_task in done:
+                return own_task.result()
+        exc = _peer_exception(peer, peer_url, allow_4xx=grace_4xx)
+        if exc is not None:
+            await cancel_tasks([own_task])
+            raise exc
+        if grace_4xx and not peer.cancelled() and peer.result()[0] != 200:
+            done, _ = await asyncio.wait((own_task,), timeout=PEER_REJECT_GRACE_S)
+            if own_task in done:
+                return own_task.result()
+            status, detail = peer.result()
+            await cancel_tasks([own_task])
+            raise _peer_error(peer_url, status, detail)
+        return await own_task
+    except BaseException:
+        if not own_task.done():
+            await cancel_tasks([own_task])
+        raise
+
+
 class _Joined(httpx.AsyncByteStream):
-    """Response stream that waits for the peer leg when it closes."""
+    """Response stream that fails with a broken peer leg and waits for the peer on close."""
 
     def __init__(
-        self, inner: httpx.AsyncByteStream, peer: asyncio.Task[None], wait_s: float | None
+        self,
+        inner: httpx.AsyncByteStream,
+        peer: asyncio.Task[PeerResult],
+        wait_s: float | None,
+        *,
+        peer_url: str = "",
+        fail_with_peer: bool = True,
     ):
         self.inner = inner
         self.peer = peer
         self.wait_s = wait_s
+        self.peer_url = peer_url
+        self.fail_with_peer = fail_with_peer
+        self._closed = False
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        async for part in self.inner:
+        iterator = self.inner.__aiter__()
+        while True:
+            if self.fail_with_peer and not self.peer.done():
+                try:
+                    part = await _await_with_peer(_next_part(iterator), self.peer, self.peer_url)
+                except StopAsyncIteration:
+                    return
+                except BaseException:
+                    await self.aclose()
+                    raise
+            else:
+                if (
+                    self.fail_with_peer
+                    and (exc := _peer_exception(self.peer, self.peer_url)) is not None
+                ):
+                    await self.aclose()
+                    raise exc
+                try:
+                    part = await iterator.__anext__()
+                except StopAsyncIteration:
+                    return
             yield part
 
     async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         try:
             await self.inner.aclose()
             with contextlib.suppress(TimeoutError, httpx.HTTPError):
@@ -99,27 +194,42 @@ class PairedTransport(httpx.AsyncBaseTransport):
                 "stream": bool(body.get("stream")),
             }
             peer = handoff.prefill_body(body, self.dialect)
-        task = asyncio.create_task(
-            self._drain(_rebuilt(request, pairing.peer + request.url.raw_path.decode(), peer))
-        )
+        peer_url = pairing.peer + request.url.raw_path.decode()
+        task = asyncio.create_task(self._drain(_rebuilt(request, peer_url, peer)))
         try:
-            response = await self.inner.handle_async_request(
-                _rebuilt(request, str(request.url), own)
+            response = await _await_with_peer(
+                self.inner.handle_async_request(_rebuilt(request, str(request.url), own)),
+                task,
+                peer_url,
+                grace_4xx=True,
             )
         except BaseException:
             await cancel_tasks([task])
             raise
         wait_s = handoff.first_token_bound(None)
-        response.stream = _Joined(response.stream, task, wait_s)  # type: ignore[arg-type]
+        response.stream = _Joined(
+            response.stream,  # type: ignore[arg-type]
+            task,
+            wait_s,
+            peer_url=peer_url,
+            fail_with_peer=response.status_code == 200,
+        )
         return response
 
-    async def _drain(self, request: httpx.Request) -> None:
+    async def _drain(self, request: httpx.Request) -> PeerResult:
         response = await self.inner.handle_async_request(request)
+        chunks: list[bytes] = []
+        size = 0
         try:
-            async for _ in response.stream:  # type: ignore[union-attr]
-                pass
+            async for part in response.stream:  # type: ignore[union-attr]
+                if response.status_code != 200 and size < 200:
+                    take = part[: 200 - size]
+                    chunks.append(take)
+                    size += len(take)
         finally:
             await response.aclose()
+        detail = b"".join(chunks).decode("utf-8", "replace").strip() if chunks else ""
+        return response.status_code, detail
 
     async def aclose(self) -> None:
         """Close the wrapped transport."""

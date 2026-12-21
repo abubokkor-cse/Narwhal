@@ -72,6 +72,7 @@ class GlobalScheduler:
         self.ttft_margin = 0.0
         self.on_floor_event = on_floor_event
         self.on_control_event = on_control_event
+        self.on_availability_change: Callable[[], None] | None = None
         self.on_eject: Callable[[str], None] | None = None
         self.switch_requires_idle = False
         self.on_flip: Callable[[Instance, Role], None] | None = None
@@ -140,12 +141,16 @@ class GlobalScheduler:
         own = builds.get(iid)
         return {other for other in self.monitor.instances if builds.get(other) != own}
 
-    def decodable(self, pool: list[Instance]) -> list[Instance]:
+    def decodable(self, pool: list[Instance], *, switching: bool = False) -> list[Instance]:
         """Engines of a pool whose build has a live decode engine, while two builds are accepted."""
         builds = self.builds
         if builds is None:
             return pool
-        found = {builds.get(inst.iid) for inst in self.live_instances(Role.DECODE)}
+        exclude = frozenset(self.availability.switch_waits) if switching else frozenset()
+        found = {
+            builds.get(inst.iid)
+            for inst in self.live_instances(Role.DECODE, exclude=exclude, switching=switching)
+        }
         return [inst for inst in pool if builds.get(inst.iid) in found]
 
     @property
@@ -347,6 +352,8 @@ class GlobalScheduler:
         self.prefill_floor.minimum = self.min_prefill
         self.prefill_floor.on_event = self.on_floor_event
         self.prefill_floor.refresh()
+        if self.on_availability_change is not None:
+            self.on_availability_change()
 
     def floor_snapshot(self) -> dict:
         """Breach state and totals of the prefill floor."""
@@ -378,9 +385,61 @@ class GlobalScheduler:
         lends = self.prefill_on_decode and inst.role is Role.DECODE
         return self.cost(request, inst, warm=not lends)[1]
 
-    def role_placeable(self, role: Role) -> bool:
+    def role_placeable(self, role: Role, *, switching: bool = False) -> bool:
         """Whether a live engine can take work for a role."""
-        return bool(self.role_pool(role, self.live_instances()))
+        return bool(self.role_pool(role, self.live_instances(switching=switching)))
+
+    def role_switching(self, role: Role, *, exclude: Collection[str] = ()) -> bool:
+        """Whether a role has no live engine only because an idle one is switching."""
+        excluded = set(exclude)
+        if self.role_pool(role, self.live_instances(exclude=excluded)):
+            return False
+        waiting = excluded | set(self.availability.switch_waits)
+        return bool(self.role_pool(role, self.live_instances(exclude=waiting, switching=True)))
+
+    def attempt_switching(
+        self,
+        *,
+        single_leg: bool,
+        failed_prefill: Collection[str] = (),
+        failed_decode: Collection[str] = (),
+    ) -> bool:
+        """Whether an attempt has no live engine only because an idle one is switching."""
+        return not self._attempt_placeable(
+            single_leg=single_leg,
+            failed_prefill=failed_prefill,
+            failed_decode=failed_decode,
+            switching=False,
+        ) and self._attempt_placeable(
+            single_leg=single_leg,
+            failed_prefill=failed_prefill,
+            failed_decode=failed_decode,
+            switching=True,
+        )
+
+    def _attempt_placeable(
+        self,
+        *,
+        single_leg: bool,
+        failed_prefill: Collection[str],
+        failed_decode: Collection[str],
+        switching: bool,
+    ) -> bool:
+        exclude = set(self.availability.switch_waits) if switching else set()
+        prefills = self.role_pool(
+            Role.PREFILL,
+            self.live_instances(exclude=exclude | set(failed_prefill), switching=switching),
+        )
+        if single_leg or not prefills:
+            return bool(prefills)
+        decodes = self.role_pool(
+            Role.DECODE,
+            self.live_instances(exclude=exclude | set(failed_decode), switching=switching),
+        )
+        if self.builds is None:
+            return bool(decodes)
+        served = {self.builds.get(inst.iid) for inst in decodes}
+        return any(self.builds.get(inst.iid) in served for inst in prefills)
 
     def prefill_ready_s(self, request: Request, inst: Instance) -> float:
         """Seconds until an engine would finish the prefill of a request."""
@@ -467,6 +526,16 @@ class GlobalScheduler:
         held = {inst.iid for inst in pool if stale(producer, inst.iid)}
         return held if any(inst.iid not in held | {producer} for inst in pool) else set()
 
+    def stale_prefill_engines(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
+        """Prefill engines without a fresh decode consumer, while a fresh one remains."""
+        if self.stale_handoff is None or request.phase is not Phase.PREFILL or request.single_leg:
+            return set()
+        pool = self.role_pool(Role.PREFILL, self.live_instances(exclude=set(exclude)))
+        if self.builds is not None:
+            pool = self.decodable(pool)
+        fresh = {inst.iid for inst in self._fresh_producers(pool)}
+        return {inst.iid for inst in pool} - fresh
+
     def has_fresh_consumer(self, producer: str, decodes: list[Instance]) -> bool:
         """Whether another decode engine has a fresh handoff from a prefill engine."""
         stale = self.stale_handoff
@@ -540,12 +609,12 @@ class GlobalScheduler:
         )
 
     def prefill_pool(
-        self, request: Request, instances: list[Instance]
+        self, request: Request, instances: list[Instance], *, switching: bool = False
     ) -> tuple[list[Instance], set[str]]:
         """Prefill candidates for a request, and the decode engines among them that lend."""
         pool = self.role_pool(Role.PREFILL, instances)
         if self.builds is not None:
-            pool = self.decodable(pool)
+            pool = self.decodable(pool, switching=switching)
         if not self.prefill_on_decode:
             return pool, set()
         own = [inst for inst in pool if inst.role is Role.PREFILL]

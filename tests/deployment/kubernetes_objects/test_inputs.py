@@ -83,6 +83,34 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
             {"NARWHAL_ENGINE_BACKEND": "sglang", "NARWHAL_KUBERNETES_API_KEY_SECRET": None},
             "spec.engines.apiKeySecret: SGLang",
         ),
+        (
+            {
+                "NARWHAL_KUBERNETES_NODE_COUNT": "2",
+                "NARWHAL_TENSOR_PARALLEL_SIZE": "2",
+                "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "1",
+            },
+            "engine-1 has tensor-parallel size 1, and engine-2 has tensor-parallel size 2",
+        ),
+        (
+            {
+                "NARWHAL_KUBERNETES_NODE_COUNT": "1",
+                "NARWHAL_TENSOR_PARALLEL_SIZE": "2",
+                "NARWHAL_NODE_2_TENSOR_PARALLEL_SIZE": "1",
+            },
+            "engine-1 has tensor-parallel size 2, and engine-2 has tensor-parallel size 1",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_3_TENSOR_PARALLEL_SIZE": "1"},
+            "engine-3 has 2 GPUs at tensor-parallel size 1",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "two"},
+            "engine-1: NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE 'two' must be a whole number",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_TENSOR_PARALLEL_SIZE": "4"},
+            "engine-1: NARWHAL_TENSOR_PARALLEL_SIZE 4 exceeds the engine's 2 GPUs",
+        ),
     ],
     ids=[
         "namespace",
@@ -109,10 +137,27 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
         "fetch-from-path",
         "fetch-without-tree",
         "sglang-without-engine-key",
+        "engine-sizes-by-count",
+        "engine-sizes-on-one-node",
+        "engine-sizes-by-entry",
+        "engine-tp-non-decimal",
+        "engine-tp-exceeds-gpus",
     ],
 )
 def test_inputs_names_each_input_the_controller_refuses(env, change, cause):
     assert any(cause in problem for problem in problems({**env, **change}))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"NARWHAL_KUBERNETES_NODE_COUNT": "1", "NARWHAL_GPUS_PER_ENGINE": "2"},
+        {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_5_TENSOR_PARALLEL_SIZE": "2"},
+    ],
+    ids=["one-node", "entry-at-the-shared-size"],
+)
+def test_inputs_accepts_engines_of_one_size(env, change):
+    inputs.inputs({**env, **change})
 
 
 def test_inputs_records_the_tree_digest_of_a_fetched_model(env):
@@ -139,8 +184,12 @@ def test_inputs_records_the_tree_digest_of_a_fetched_model(env):
         ({"NARWHAL_NODE_2_KUBERNETES_NODE": "GPU_B"}, "NARWHAL_NODE_2_KUBERNETES_NODE"),
         ({"NARWHAL_NODE_2_URL": None}, "NARWHAL_NODE_2_URL"),
         ({"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}, "NARWHAL_KUBERNETES_RDMA_RESOURCE"),
+        (
+            {"NARWHAL_TENSOR_PARALLEL_SIZE": "1", "NARWHAL_NODE_2_TENSOR_PARALLEL_SIZE": "2"},
+            "engine-2 has tensor-parallel size 2: Narwhal deploys engines of one size",
+        ),
     ],
-    ids=["count-and-nodes", "one-node", "gap", "node-name", "url", "rdma-resource"],
+    ids=["count-and-nodes", "one-node", "gap", "node-name", "url", "rdma-resource", "sizes"],
 )
 def test_inputs_names_each_problem_of_named_engine_nodes(placed, change, cause):
     assert any(cause in problem for problem in problems({**placed, **change}))

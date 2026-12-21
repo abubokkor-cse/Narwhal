@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -36,6 +37,7 @@ from .lifecycle import RequestLifecycle
 from .media import has_media
 from .outcomes import (
     CLIENT_ERROR_TYPES,
+    DEADLINE_MESSAGE,
     NoBuildDecode,
     NoEngine,
     RequestExpired,
@@ -182,7 +184,7 @@ async def _place(
     def lost_decode() -> None:
         scheduler = router.scheduler
         if scheduler.builds is not None:
-            _check_build_decode(state)
+            _check_build_decode(state, switching=True)
             return
         out = scheduler.ejected.keys() | scheduler.draining
         pool = router.monitor.pool(Role.DECODE)
@@ -194,6 +196,17 @@ async def _place(
         raise RouterHeld(hold)
     req.phase = phase
     failed = state.failed_engines["prefill" if prefill else "decode"]
+    if not prefill:
+        await _await_switch(
+            state,
+            Phase.DECODE,
+            lambda: router.scheduler.role_switching(
+                Role.DECODE,
+                exclude=failed | router.scheduler.other_builds(req.prefill_instance),
+            ),
+            handoff_deadline=handoff_deadline,
+        )
+        req.phase = phase
 
     def excluded() -> set[str]:
         return (failed | _stranded(state)) if prefill else set(failed)
@@ -244,22 +257,25 @@ async def _place(
     return inst
 
 
-def _stranded(state: RequestLifecycle) -> set[str]:
+def _stranded(state: RequestLifecycle, *, switching: bool = False) -> set[str]:
     """Engines whose build has no live, non-failed decode engines for a request."""
     router = state.router
     scheduler = router.scheduler
     builds = scheduler.builds
     if builds is None:
         return set()
-    pool = scheduler.live_instances(Role.DECODE, exclude=state.failed_engines["decode"])
+    exclude = set(state.failed_engines["decode"])
+    if switching:
+        exclude |= set(scheduler.availability.switch_waits)
+    pool = scheduler.live_instances(Role.DECODE, exclude=exclude, switching=switching)
     served = {builds.get(inst.iid) for inst in pool}
     return {iid for iid in router.monitor.instances if builds.get(iid) not in served}
 
 
-def _check_build_decode(state: RequestLifecycle) -> None:
+def _check_build_decode(state: RequestLifecycle, *, switching: bool = False) -> None:
     """Fail a decode leg if every decode engine of its build is out of service or failed for it."""
     # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
-    if state.request.prefill_instance in _stranded(state):
+    if state.request.prefill_instance in _stranded(state, switching=switching):
         raise NoBuildDecode("no schedulable engines of its build for the decode role")
 
 
@@ -389,11 +405,19 @@ def price_waiting(state: RequestLifecycle) -> float | None:
     if router.cfg.admission != "predictive" or state.attempts:
         return None
     scheduler = router.scheduler
-    live = scheduler.live_instances(exclude=state.failed_engines["prefill"])
     probation = scheduler.health.probation_set() if scheduler.health is not None else None
     phase, req.phase = req.phase, Phase.PREFILL
     try:
+        failed = state.failed_engines["prefill"]
+        stale = scheduler.stale_prefill_engines(req, failed)
+        live = scheduler.live_instances(exclude=failed | stale)
         candidates, borrowed = scheduler.prefill_pool(req, live)
+        if not candidates:
+            switching_live = scheduler.live_instances(
+                exclude=failed | stale | set(scheduler.availability.switch_waits),
+                switching=True,
+            )
+            candidates, borrowed = scheduler.prefill_pool(req, switching_live, switching=True)
         if not candidates:
             return None
         if borrowed:
@@ -448,6 +472,61 @@ async def _run_prefill(
     return result
 
 
+async def _await_switch(
+    state: RequestLifecycle,
+    phase: Phase,
+    switching: Callable[[], bool],
+    *,
+    handoff_deadline: float | None = None,
+) -> None:
+    if not switching():
+        return
+    router, req = state.router, state.request
+    stage = "prefill" if phase is Phase.PREFILL else "decode"
+    previous_phase = req.phase
+    state.phase = "queue"
+    req.phase = phase
+    began = router._clock()
+    queue_deadline = (
+        began + state.queue_budget_s
+        if phase is Phase.PREFILL and router.cfg.serving.queue_capacity
+        else None
+    )
+    router.monitor.waiting[req.rid] = req
+    try:
+        while True:
+            hold = placement_hold(router, phase)
+            if hold:
+                raise RouterHeld(hold)
+            wake = router.dispatcher.switch_wake()
+            if not switching():
+                return
+            now = router._clock()
+            if now >= state.deadline:
+                raise RequestExpired(DEADLINE_MESSAGE)
+            if handoff_deadline is not None and now >= handoff_deadline:
+                raise HandoffExpired("KV handoff bound reached while waiting for a role switch")
+            if queue_deadline is not None and now >= queue_deadline:
+                raise QueueExpired
+            due = price_waiting(state) if phase is Phase.PREFILL else None
+            if due is not None and due <= now:
+                due = now + 1e-3
+            bound = min(
+                limit
+                for limit in (state.deadline, handoff_deadline, queue_deadline, due)
+                if limit is not None
+            )
+            remaining = bound - router._clock()
+            if remaining > 0:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(remaining):
+                        await wake.wait()
+    finally:
+        router.monitor.waiting.pop(req.rid, None)
+        req.phase = previous_phase
+        state.waited(stage, router._clock() - began)
+
+
 async def _prepare_once(
     state: RequestLifecycle,
     endpoint: str,
@@ -459,12 +538,22 @@ async def _prepare_once(
     hold = placement_hold(router, Phase.PREFILL)
     if hold:
         raise RouterHeld(hold)
+    await _await_switch(
+        state,
+        Phase.PREFILL,
+        lambda: router.scheduler.attempt_switching(
+            single_leg=req.single_leg,
+            failed_prefill=state.failed_engines["prefill"],
+            failed_decode=state.failed_engines["decode"],
+        ),
+    )
+    queued = bool(router.cfg.serving.queue_capacity)
     for role in (Role.PREFILL,) if req.single_leg else (Role.PREFILL, Role.DECODE):
-        if not router.scheduler.role_placeable(role):
+        if not router.scheduler.role_placeable(role, switching=queued):
             raise NoEngine(f"no schedulable engines for the {role.value} role")
         failed = state.failed_engines[role.value]
         if failed and not router.scheduler.role_pool(
-            role, router.scheduler.live_instances(exclude=failed)
+            role, router.scheduler.live_instances(exclude=failed, switching=queued)
         ):
             raise NoEngine(f"no {role.value} engine remains after failed attempts")
     retry = state.attempts > 0

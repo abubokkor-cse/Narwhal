@@ -560,6 +560,94 @@ async def test_paired_transport_sends_each_leg_to_its_engine():
     assert [request.url.host for request in sent[2:]] == ["e0", "e0"]
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("role", "peer_outcome", "expected"),
+    [
+        (Role.DECODE, httpx.ReadError("peer reset"), "peer reset"),
+        (Role.DECODE, httpx.Response(500, text="prefill crashed"), "500"),
+        (Role.DECODE, httpx.Response(401, text="bad key"), "401"),
+        (Role.PREFILL, httpx.ReadError("decode reset"), "decode reset"),
+        (Role.PREFILL, httpx.Response(503, text="decode unavailable"), "503"),
+    ],
+    ids=["decode-read-error", "decode-500", "decode-401", "prefill-read-error", "prefill-503"],
+)
+async def test_paired_transport_aborts_a_waiting_leg_when_its_peer_fails(
+    role, peer_outcome, expected
+):
+    own_aborted = asyncio.Event()
+    never = asyncio.Event()
+
+    class WaitingStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await never.wait()
+            yield b""
+
+        async def aclose(self) -> None:
+            own_aborted.set()
+
+    class HangingTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.url.host == "e1":
+                if isinstance(peer_outcome, Exception):
+                    raise peer_outcome
+                return peer_outcome
+            if role is Role.DECODE:
+                return httpx.Response(200, stream=WaitingStream())
+            try:
+                await never.wait()
+            finally:
+                own_aborted.set()
+            return httpx.Response(200)
+
+    sglang = load_backend("sglang")
+    pairing = PairedTransport(HangingTransport(), sglang.connector("mooncake"), sglang.dialect)
+    pairing.pair("http://e0:8000", role, "http://e1:8000", {"bootstrap": {"bootstrap_port": 8998}})
+
+    async def send() -> None:
+        async with asyncio.timeout(1.0):
+            if role is Role.DECODE:
+                async with paired.stream(
+                    "POST",
+                    "http://e0:8000/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 2, "stream": True},
+                ) as response:
+                    async for _ in response.aiter_bytes():
+                        pass
+            else:
+                await paired.post(
+                    "http://e0:8000/v1/completions",
+                    json={"prompt": "hi", "max_tokens": 1},
+                )
+
+    async with httpx.AsyncClient(transport=pairing) as paired:
+        with pytest.raises(httpx.TransportError, match=expected):
+            await send()
+
+    assert own_aborted.is_set()
+
+
+@pytest.mark.anyio
+async def test_paired_transport_keeps_the_measured_400_when_both_legs_reject():
+    def handle(request):
+        return httpx.Response(400, json={"host": request.url.host, "error": "too long"})
+
+    sglang = load_backend("sglang")
+    pairing = PairedTransport(
+        httpx.MockTransport(handle), sglang.connector("mooncake"), sglang.dialect
+    )
+    pairing.pair(
+        "http://e0:8000", Role.DECODE, "http://e1:8000", {"bootstrap": {"bootstrap_port": 8998}}
+    )
+    async with httpx.AsyncClient(transport=pairing) as paired:
+        response = await paired.post(
+            "http://e0:8000/v1/completions", json={"prompt": "hi", "max_tokens": 2}
+        )
+
+    assert response.status_code == 400
+    assert response.json() == {"host": "e0", "error": "too long"}
+
+
 def test_attested_limits_bound_every_listed_engine():
     launches = {iid: {"args": ["--max-num-seqs", "2"]} for iid in ("e0", "e1")}
 

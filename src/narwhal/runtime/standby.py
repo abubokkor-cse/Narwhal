@@ -311,6 +311,7 @@ async def standby_loop(
         log.exception("standby polling stopped on an error")
         router.failover_blocked = f"standby polling stopped: {type(exc).__name__}: {exc}"
     finally:
+        router.taking_over = False
         router.primary_seen = False
 
 
@@ -426,8 +427,14 @@ async def _shadow(
                         )
                         claimed = False
                     else:
+                        # Traffic can arrive as soon as the lease write lands, so mark the router
+                        # as taking over before lease.claim() returns.
+                        if router.failover_blocked == transient:
+                            router.failover_blocked = transient = ""
+                        router.taking_over = True
                         claimed = await asyncio.to_thread(lease.claim)
                 except LeaseError as exc:
+                    router.taking_over = False
                     router.failover_blocked = transient = f"lease unavailable: {exc}"
                 else:
                     if claimed:
@@ -435,6 +442,7 @@ async def _shadow(
                             router, lease, None if cold else doc, misses=misses, last_good=last_good
                         )
                         return
+                    router.taking_over = False
             await asyncio.sleep(probe_interval_s)
 
 

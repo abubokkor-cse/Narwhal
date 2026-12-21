@@ -489,7 +489,7 @@ ENGINES = object_field(
         "gpusPerEngine": integer_field(
             "GPUs per engine (defaults to splitting node/host GPUs evenly). On Kubernetes "
             "without `engines.nodes`, must divide evenly into each node's GPU count. On SSH, "
-            "requires `engines.nodes`",
+            "requires `engines.nodes`. See Engine backends for tested sizes",
             1,
             MAX_GPUS_PER_ENGINE,
         ),

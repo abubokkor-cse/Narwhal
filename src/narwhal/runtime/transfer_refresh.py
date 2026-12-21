@@ -70,6 +70,7 @@ def refresh_consumers(router: NarwhalRouter) -> None:
     if state.held is not None and state.held not in stale:
         router.scheduler.availability.switching.discard(state.held)
         state.held = None
+        router.dispatcher.notify()
     idle = [iid for iid in stale if not instances[iid].prefill and not instances[iid].decode]
     if idle:
         iid = state.held if state.held in idle else idle[0]
@@ -79,22 +80,40 @@ def refresh_consumers(router: NarwhalRouter) -> None:
         state.tasks.add(task)
         task.add_done_callback(state.tasks.discard)
         return
-    if state.held is not None:
-        return
     scheduler = router.scheduler
     decodes = scheduler.role_pool(Role.DECODE, scheduler.live_instances())
+    excluded = (
+        scheduler.ejected.keys()
+        | scheduler.draining
+        | scheduler.availability.unattested
+        | set(scheduler.quarantine_list())
+    )
+    if (
+        state.held is not None
+        and state.held in instances
+        and state.held not in excluded
+        and instances[state.held].role is Role.DECODE
+        and all(inst.iid != state.held for inst in decodes)
+    ):
+        decodes.append(instances[state.held])
     serving = {inst.iid for inst in scheduler.live_instances(Role.PREFILL)}
     starved = set()
     for p in {p for producers in stale.values() for p in producers}:
         other = scheduler.other_builds(p)
         own = [inst for inst in decodes if inst.iid not in other]
-        # Keep the last decode engine of a build if this producer is down and another serves.
-        if len(own) < 2 and p not in serving and serving - other:
+        # Keep the last decode engine of a build while another producer can use it.
+        if len(own) < 2 and any(scheduler.has_fresh_consumer(q, own) for q in serving - other):
             continue
         if not scheduler.has_fresh_consumer(p, own):
             starved.add(p)
-    if starved:
-        owing = [iid for iid in stale if starved.intersection(stale[iid])]
+    owing = [iid for iid in stale if starved.intersection(stale[iid])]
+    if state.held is not None:
+        if state.held not in owing:
+            router.scheduler.availability.switching.discard(state.held)
+            state.held = None
+            router.dispatcher.notify()
+        return
+    if owing:
         held = min(owing, key=lambda iid: (len(instances[iid].decode), iid))
         router.scheduler.availability.switching.add(held)
         state.held = held

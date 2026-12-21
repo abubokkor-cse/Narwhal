@@ -79,6 +79,7 @@ POD_INPUTS = (
     RUN_AS_GROUP,
 )
 NODE_NAME = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_KUBERNETES_NODE")
+SIZE_ENTRY = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(?:GPU_IDS|TENSOR_PARALLEL_SIZE)")
 FILE_KEY = re.compile(r"[-._A-Za-z0-9]{1,253}")
 STATE = "/narwhal-state"
 MODEL = "/model"
@@ -425,6 +426,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
     if reason and not env.get(API_KEY_SECRET_ENV):
         problems.append(f"set spec.engines.apiKeySecret: {reason}")
     nodes = engine_nodes(env)
+    count = None
     try:
         count, selector = node_choice(env)
     except ValueError as error:
@@ -463,6 +465,12 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         )
     problems.extend(port_problems(env, nodes))
     problems.extend(transport_problems(env, nodes))
+    sized = {int(match[1]) for name in env if (match := SIZE_ENTRY.fullmatch(name))}
+    # Without spec.engines.nodes, a fleet runs at least two engines and one on each node.
+    numbers = [node_number(role) for role in nodes] or sorted(
+        sized | set(range(1, max(2, count or 0) + 1))
+    )
+    problems.extend(discovery.size_problems(env, numbers))
     if not env.get(MODEL_VOLUME):
         problems.append(f"set {MODEL_VOLUME}; the engine pods read it")
     if not env.get(STATE_CLAIM):

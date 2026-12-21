@@ -104,7 +104,7 @@ vLLM supports AMD ROCm hosts when the engine image provides `vllm` and `nixl-roc
 
 - On SSH hosts, Docker exposes `/dev/kfd` and `/dev/dri` to the engine container. Ensure the image user belongs to the host's `render` or `video` group ID unless the device nodes are world-accessible. See [Configure GPU access for containers](../deploy/ssh-hosts.md#configure-gpu-access-for-containers).
 - The launcher sets `ROCR_VISIBLE_DEVICES` and uses `rocm` GPU transport over `ucx_tcp` (or `rocm_copy` over `ucx_rdma` and on Kubernetes).
-- Custom environment variables may use `ROCM_`, `HIP_`, `HSA_`, and `AITER_` prefixes alongside `VLLM_`, `UCX_`, and `NIXL_`.
+- Custom environment variables may use `ROCM_`, `HIP_`, `HSA_`, and `AITER_` prefixes alongside `VLLM_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_`, `TORCH_SYMM_MEM_`, and `SAFETENSORS_`.
 
 ## Request limits and reserved fields
 

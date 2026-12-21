@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "713262b95af0131f9ff00cb02f9e369d902886d6ffb88b2a22c486af4545711c"
+    "narwhal-inference.com/schema-sha256": "5c7e84000937f8e1843a4231e8e07a90347bb5bcfef3da943249a8fb22c8160e"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -430,7 +430,7 @@ spec:
                       x-kubernetes-list-type: "atomic"
                     gpusPerEngine:
                       type: "integer"
-                      description: "GPUs per engine (defaults to splitting node/host GPUs evenly). On Kubernetes without `engines.nodes`, must divide evenly into each node's GPU count. On SSH, requires `engines.nodes`"
+                      description: "GPUs per engine (defaults to splitting node/host GPUs evenly). On Kubernetes without `engines.nodes`, must divide evenly into each node's GPU count. On SSH, requires `engines.nodes`. See Engine backends for tested sizes"
                       minimum: 1
                       maximum: 64
                     nodeCount:

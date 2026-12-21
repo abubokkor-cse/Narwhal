@@ -89,7 +89,7 @@ def not_ready_response(
     if backend_unavailable:
         code = "backend_unavailable"
     elif router.taking_over and not router.failover_blocked:
-        # The router holds the lease it claimed and serves once the handoff is applied.
+        # The router is acquiring or holding the lease while loading saved state.
         code = "not_ready"
     else:
         code = "not_ready" if lease_role(router) == "active" else "standby"

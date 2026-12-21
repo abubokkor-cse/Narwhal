@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 
 import anyio
@@ -410,6 +411,154 @@ async def test_the_only_decode_engine_keeps_serving_while_an_ejected_engine_wait
     refresh_consumers(router)
 
     assert router.transfer_refresh.held is None
+
+
+async def test_the_only_decode_engine_keeps_serving_after_a_peer_moves_to_prefill(sglang, engines):
+    client, router = await sglang(SPARE_PREFILL)
+    await probe_then_restart_role(router, engines, ["d0"])
+    router.monitor.instances["d0"].decode["r1"] = Request("r1", 8)
+
+    refresh_consumers(router)
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert (router.transfer_refresh.held, response.status_code) == (None, 200)
+    assert [host for host, path, _ in engines.requests if path == "/v1/completions"] == ["p0", "d0"]
+
+
+@pytest.mark.parametrize("predictive", [False, True], ids=["open", "predictive"])
+async def test_a_request_waits_for_a_fresh_prefill_seat_instead_of_a_stale_producer(
+    sglang, engines, predictive
+):
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
+    client, router = await sglang(
+        SPARE_PREFILL, serving=serving, admission="predictive" if predictive else "open"
+    )
+    await probe_then_restart_role(router, engines, ["d0"])
+    long_prompt = {"prompt": "x" * 60_000, "max_tokens": 4}
+    first_release = asyncio.Event()
+    engines.queue("p0", first_release)
+    first = asyncio.create_task(client.post("/v1/completions", json=long_prompt))
+    await engines.arrived(2)
+    refresh_consumers(router)
+
+    second = asyncio.create_task(client.post("/v1/completions", json=long_prompt))
+    await anyio.wait_all_tasks_blocked()
+    assert not engines.legs("p1")
+    if predictive:
+        assert (await asyncio.wait_for(second, 1.0)).status_code == 429
+        first_release.set()
+        assert (await asyncio.wait_for(first, 1.0)).status_code == 200
+        return
+
+    assert not second.done()
+    first_release.set()
+    responses = await asyncio.wait_for(asyncio.gather(first, second), 1.0)
+    assert [r.status_code for r in responses] == [200, 200]
+    assert [host for host, path, _ in engines.requests if path == "/v1/completions"] == [
+        "p0",
+        "d0",
+        "p0",
+        "d0",
+    ]
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["unqueued", "queued"])
+@pytest.mark.parametrize("role", [Role.DECODE, Role.PREFILL], ids=["decode", "prefill"])
+async def test_a_request_waits_for_an_idle_sole_role_switch_to_finish(
+    sglang, engines, role, queued
+):
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0) if queued else ServingPolicy()
+    client, router = await sglang({"p0": "prefill", "d0": "decode"}, serving=serving)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def switch_transport(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/pd_role_switch":
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={"success": True})
+        return await engines.http(req)
+
+    router.lifecycle_transport = httpx.MockTransport(switch_transport)
+    iid = "d0" if role is Role.DECODE else "p0"
+    switch = asyncio.create_task(
+        router.refresh_transfer_state(iid) if role is Role.DECODE else router.switch_role(iid, role)
+    )
+    await started.wait()
+    request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await anyio.wait_all_tasks_blocked()
+    assert not request.done()
+    release.set()
+
+    response, error = await asyncio.wait_for(asyncio.gather(request, switch), 5.0)
+    assert (error, response.status_code) == (None, 200)
+
+
+@pytest.mark.parametrize(
+    ("role", "accept_second_build"),
+    [(Role.DECODE, False), (Role.PREFILL, False), (Role.DECODE, True)],
+    ids=["decode", "prefill", "two-builds-decode"],
+)
+async def test_a_predictive_request_returns_429_when_an_idle_role_switch_outlasts_ttft(
+    sglang, engines, two_builds, role, accept_second_build
+):
+    client, router = await sglang(
+        {"p0": "prefill", "d0": "decode"},
+        serving=ServingPolicy(),
+        admission="predictive",
+        admission_margin=-0.95,
+    )
+    if accept_second_build:
+        two_builds(router, ["p0", "d0"])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def switch_transport(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/pd_role_switch":
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={"success": True})
+        return await engines.http(req)
+
+    router.lifecycle_transport = httpx.MockTransport(switch_transport)
+    iid = "d0" if role is Role.DECODE else "p0"
+    switch = asyncio.create_task(
+        router.refresh_transfer_state(iid) if role is Role.DECODE else router.switch_role(iid, role)
+    )
+    await started.wait()
+
+    try:
+        response = await asyncio.wait_for(client.post("/v1/completions", json=PROMPT), 5.0)
+    finally:
+        release.set()
+        await switch
+
+    assert response.status_code == 429
+    assert response.json()["error"]["type"] == "server_overloaded_error"
+
+
+async def test_an_unqueued_request_returns_503_while_a_role_switch_waits_for_local_resources(
+    sglang, engines
+):
+    client, router = await sglang(SPARE_PREFILL, serving=ServingPolicy())
+
+    async def exhausted_switch(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/pd_role_switch":
+            raise OSError(errno.EMFILE, "Too many open files")
+        return await engines.http(req)
+
+    router.lifecycle_transport = httpx.MockTransport(exhausted_switch)
+    router.scheduler.eject("d0", "liveness")
+    run_controller(router)
+    await anyio.wait_all_tasks_blocked()
+
+    try:
+        response = await asyncio.wait_for(client.post("/v1/completions", json=PROMPT), 5.0)
+    finally:
+        for task in list(router.role_switches):
+            task.cancel()
+        await asyncio.gather(*router.role_switches, return_exceptions=True)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "no_schedulable_engines"
 
 
 @pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted-earlier"])

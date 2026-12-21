@@ -390,3 +390,176 @@ def test_an_http_error_of_a_lane_crosses_a_process_boundary(monkeypatch):
     assert isinstance(found, httpx.HTTPError)
     assert "503 Service Unavailable" in str(found)
     assert "http://e0:8000/version" in str(found)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("backend", ["vllm", "sglang"])
+async def test_a_sweep_expires_idle_keepalive_connections_at_the_dialect_limit(
+    tmp_path, clock, backend
+):
+    import asyncio
+
+    from narwhal.config import SLO, EngineSpec, FleetConfig
+    from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
+    from narwhal.profiling.probe.sweep import Sweep
+
+    from .conftest import COMPLETE_CONTRACT, FakeEngine
+
+    engines = {
+        "e0": FakeEngine("e0", clock, version="1.0.0"),
+        "e1": FakeEngine("e1", clock, version="1.0.0"),
+    }
+    contract = COMPLETE_CONTRACT
+    if backend == "sglang":
+        from dataclasses import replace
+
+        contract = replace(
+            COMPLETE_CONTRACT,
+            attention_backend="triton",
+            connector="mooncake",
+            kv_role="",
+            transfer_mode="",
+            cross_layers_blocks=None,
+            hybrid_kv_cache_manager=None,
+        )
+    for iid in ("e0", "e1"):
+        sources = {
+            name: "test"
+            for name, value in contract.fields().items()
+            if isinstance(value, bool) or value not in (None, "", 0)
+        }
+        doc = AttestationDocument(
+            contract,
+            sources,
+            {"bootstrap": {"bootstrap_port": 8998}, "args": []},
+        )
+        engines[iid].attestation = make_attestation(doc, EngineIdentity("1.0.0", 1000.0))
+    reused_after_idle = []
+
+    def sglang_info(role: str) -> bytes:
+        return json.dumps(
+            {
+                "version": "1.0.0",
+                "served_model_name": "m",
+                "context_length": 8192,
+                "max_req_input_len": 8192,
+                "internal_states": [{"disaggregation_mode": role}],
+            }
+        ).encode()
+
+    roles = {"e0": "prefill", "e1": "decode"}
+
+    async def serve_engine(iid: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        last_done: float | None = None
+        advance_on_close = False
+        try:
+            while True:
+                head = await reader.readuntil(b"\r\n\r\n")
+                if last_done is not None and clock.now - last_done > 4.0:
+                    reused_after_idle.append((iid, round(clock.now - last_done, 2)))
+                lines = head.decode("latin-1").split("\r\n")
+                method, raw_path, _ = lines[0].split(" ")
+                path = raw_path.split("?", 1)[0]
+                headers = {
+                    k.lower(): v
+                    for line in lines[1:]
+                    if ":" in line
+                    for k, v in [line.split(":", 1)]
+                }
+                body = await reader.readexactly(int(headers.get("content-length", "0").strip()))
+                if path in ("/get_server_info", "/server_info"):
+                    payload, status, ctype = sglang_info(roles[iid]), 200, "application/json"
+                elif path == "/pd_role_switch":
+                    roles[iid] = json.loads(body)["new_role"]
+                    payload, status, ctype = b'{"success": true}', 200, "application/json"
+                elif path == "/flush_cache":
+                    payload, status, ctype = b"{}", 200, "application/json"
+                elif path == "/v1/process":
+                    payload, status, ctype = (
+                        b'{"process_start_time_seconds": 1000.0}',
+                        200,
+                        "application/json",
+                    )
+                else:
+                    req = httpx.Request(method, f"http://{iid}:8000{path}", content=body)
+                    resp = await engines[iid].handle(req)
+                    if path == "/v1/completions" and json.loads(body).get("stream"):
+                        writer.write(
+                            b"HTTP/1.1 200 OK\r\n"
+                            b"Content-Type: text/event-stream\r\n"
+                            b"Transfer-Encoding: chunked\r\n\r\n"
+                        )
+                        async for chunk in resp.aiter_bytes():
+                            writer.write(f"{len(chunk):x}\r\n".encode("latin-1") + chunk + b"\r\n")
+                            await writer.drain()
+                        writer.write(b"0\r\n\r\n")
+                        await writer.drain()
+                        last_done = clock.now
+                        continue
+                    payload = await resp.aread()
+                    status = resp.status_code
+                    ctype = resp.headers.get("content-type", "text/plain")
+                writer.write(
+                    f"HTTP/1.1 {status} OK\r\n"
+                    f"Content-Type: {ctype}\r\n"
+                    f"Content-Length: {len(payload)}\r\n\r\n".encode("latin-1")
+                    + payload
+                )
+                await writer.drain()
+                last_done = clock.now
+                if path == "/v1/attestation":
+                    advance_on_close = True
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            if advance_on_close:
+                clock.advance(4.5)
+            writer.close()
+
+    s0 = await asyncio.start_server(lambda r, w: serve_engine("e0", r, w), "127.0.0.1", 0)
+    s1 = await asyncio.start_server(lambda r, w: serve_engine("e1", r, w), "127.0.0.1", 0)
+    try:
+        p0 = s0.sockets[0].getsockname()[1]
+        p1 = s1.sockets[0].getsockname()[1]
+        extra = {"connector": "mooncake"} if backend == "sglang" else {}
+        cfg = FleetConfig(
+            model="m",
+            backend=backend,
+            engine_contract=contract,
+            **extra,
+            engines=[
+                EngineSpec(
+                    "e0",
+                    f"http://127.0.0.1:{p0}",
+                    attestation_url=f"http://127.0.0.1:{p0}/v1/attestation",
+                ),
+                EngineSpec(
+                    "e1",
+                    f"http://127.0.0.1:{p1}",
+                    attestation_url=f"http://127.0.0.1:{p1}/v1/attestation",
+                ),
+            ],
+            slo=SLO(ttft_s=2.0, tpot_s=0.1),
+            profiles_path=tmp_path / "profiles.json",
+        )
+        short = Sweep(
+            prefill_lens=(50, 100, 200),
+            prefill_repeats=1,
+            decode_input_lens=(50, 100),
+            decode_concurrency=(1, 2),
+            decode_tokens=8,
+            decode_repeats=1,
+            cached_prefix_lens=(50, 100),
+            cached_suffix_lens=(20, 40),
+            cached_repeats=1,
+            warmup_requests=0,
+        )
+        rc = await fleet_probe.run(cfg, {"e0"}, short, no_router=True, split_lanes=False)
+    finally:
+        s0.close()
+        s1.close()
+        await s0.wait_closed()
+        await s1.wait_closed()
+
+    assert rc == 0
+    assert reused_after_idle == []

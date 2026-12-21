@@ -174,13 +174,16 @@ def _pair_roles(
 ) -> Callable[[Role], Awaitable[None]]:
     """Callback that places an engine and its peer in the roles of a sweep phase."""
     engine_key = key or EngineKey(cfg)
+    control_limits = httpx.Limits(keepalive_expiry=dialect.keepalive_expiry_s)
 
     async def serve_as(role: Role) -> None:
         if phases is not None:
             await asyncio.to_thread(phases.wait, PHASE_WAIT_S)
         own, other = (spec.url, launches.get(spec.iid)), (peer.url, launches.get(peer.iid))
         producer, consumer = (own, other) if role is Role.PREFILL else (other, own)
-        async with engine_key.client(timeout=cfg.health_timeout_s) as control:
+        async with engine_key.client(
+            timeout=cfg.health_timeout_s, limits=control_limits
+        ) as control:
             if neighbour_load is not None:
                 await neighbour_load.pause()
             if switched is not None:
@@ -430,7 +433,11 @@ async def run(
         limits=limits,
         targets=targets,
     )
-    pool = httpx.Limits(max_connections=connections, max_keepalive_connections=connections)
+    pool = httpx.Limits(
+        max_connections=connections,
+        max_keepalive_connections=connections,
+        keepalive_expiry=backend.dialect.keepalive_expiry_s,
+    )
     key = EngineKey(cfg)
     pairing, launches = await paired_transport(
         lambda: key.transport(httpx.AsyncHTTPTransport(limits=pool)),
@@ -441,7 +448,12 @@ async def run(
     )
     limits = attested_limits(limits, launches, backend.identity)
     kept = _KeptRoles(
-        cfg, switcher, [spec for spec in cfg.engines if spec.iid in used], launches, key
+        cfg,
+        switcher,
+        [spec for spec in cfg.engines if spec.iid in used],
+        launches,
+        key,
+        keepalive_expiry_s=backend.dialect.keepalive_expiry_s,
     )
     async with (
         kept,
@@ -755,7 +767,7 @@ class _Profiler:
         timeout_s = self.observation_timeout_s or cfg.health_timeout_s
         started = time.monotonic()
         if colocation.peerless:
-            async with self.key.client(timeout=cfg.health_timeout_s) as control:
+            async with self.kept.control() as control:
                 self.kept.switched.update(peer.url for peer in colocation.members)
                 await restore_roles(
                     self.switcher,
@@ -907,18 +919,24 @@ class _KeptRoles:
         specs: list[EngineSpec],
         launches: dict[str, dict],
         key: EngineKey,
+        *,
+        keepalive_expiry_s: float = 4.0,
     ) -> None:
         self.cfg = cfg
         self.key = key
         self.switcher = switcher
         self.launches = {spec.url: launches.get(spec.iid) for spec in specs}
+        self.keepalive_expiry_s = keepalive_expiry_s
         self.roles: dict[str, tuple[Role, Any]] = {}
         self.switched: set[str] = set()
         self.error: str | None = None
 
     def control(self) -> httpx.AsyncClient:
         """HTTP client for role control requests."""
-        return self.key.client(timeout=self.cfg.health_timeout_s)
+        return self.key.client(
+            timeout=self.cfg.health_timeout_s,
+            limits=httpx.Limits(keepalive_expiry=self.keepalive_expiry_s),
+        )
 
     async def __aenter__(self) -> _KeptRoles:
         if self.switcher.engine_held and self.launches:

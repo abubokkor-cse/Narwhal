@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -40,16 +41,31 @@ class Dispatcher:
             )
             for phase in Phase
         }
+        self._switch_wake = asyncio.Event()
+        self._switch_waiting = False
 
     def notify(self) -> None:
         """Let the queued requests of both phases try to place."""
+        self._wake_switches()
         for queue in self.queues.values():
             queue.notify()
 
     def wake_all(self) -> None:
         """Wake every queued request of both phases."""
+        self._wake_switches()
         for queue in self.queues.values():
             queue.wake_all()
+
+    def switch_wake(self) -> asyncio.Event:
+        """Event set the next time engine availability, capacity or a hold changes."""
+        self._switch_waiting = True
+        return self._switch_wake
+
+    def _wake_switches(self) -> None:
+        if self._switch_waiting:
+            self._switch_wake.set()
+            self._switch_wake = asyncio.Event()
+            self._switch_waiting = False
 
     async def place(
         self,
@@ -73,8 +89,12 @@ class Dispatcher:
             live = router.scheduler.live_instances()
             base = exclude() if exclude is not None else set()
             # Stale paths are judged before seat limits, so a request waits for a seat on a fresh
-            # decode engine instead of taking a stale path.
-            base = base | router.scheduler.stale_decode_engines(request, base)
+            # engine instead of taking a stale path.
+            base = (
+                base
+                | router.scheduler.stale_prefill_engines(request, base)
+                | router.scheduler.stale_decode_engines(request, base)
+            )
             full = {
                 inst.iid
                 for inst in router.scheduler.role_pool(role, live)

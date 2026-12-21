@@ -13,7 +13,7 @@ import pytest
 
 from narwhal.runtime import standby as standby_module
 from narwhal.runtime import state
-from narwhal.runtime.lease import FileLease, LeaseRecord
+from narwhal.runtime.lease import FileLease, LeaseError, LeaseRecord
 from narwhal.runtime.monitoring import monitor_once
 from narwhal.runtime.standby import (
     LEASE_LOST_EXIT,
@@ -28,6 +28,7 @@ from narwhal.runtime.standby import (
 )
 from narwhal.runtime.witness import Gate, StateFile
 from narwhal.runtime.witness_lease import WitnessLease
+from narwhal.serving.records import not_ready_response
 from narwhal.types import Role
 
 PRIMARY = "http://router-a:8000"
@@ -228,6 +229,79 @@ async def test_a_standby_takes_over_with_the_primary_handoff_once_the_primary_st
     assert standby.takeover_gap_s is not None
     saved = state.load(standby.cfg.state_path)
     assert (saved["counters"]["served"], saved["nonce"]) == (12, answers.nonces[0])
+
+
+def _answer(router) -> tuple[str, str]:
+    """Code and reason of the router's HTTP 503 answer to a request it cannot serve."""
+    error = json.loads(not_ready_response(router, None).body)["error"]
+    return error["code"], error["reason"]
+
+
+@pytest.mark.parametrize(
+    ("lost", "reason"),
+    [
+        (False, "standby: the primary router is serving"),
+        (LeaseError("lease store down"), "lease unavailable: lease store down"),
+    ],
+    ids=["claim-lost", "lease-error"],
+)
+@pytest.mark.anyio
+async def test_a_standby_answers_as_taking_over_while_its_lease_claim_is_in_flight(
+    standby, handoff, lease, token, lost, reason
+):
+    answers: list[tuple[str, str]] = []
+    after_the_lost_claim: list[tuple[bool, str, str]] = []
+    claim, outcomes = lease.claim, iter([lost, True])
+
+    def claiming() -> bool:
+        # Requests reach the router as soon as the claim is written.
+        answers.append(_answer(standby))
+        outcome = next(outcomes)
+        if isinstance(outcome, LeaseError):
+            raise outcome
+        return outcome and claim()
+
+    def stopped(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("primary stopped", request=request)
+
+    def probe_after_the_lost_claim(request: httpx.Request) -> httpx.Response:
+        after_the_lost_claim.append((standby.taking_over, *_answer(standby)))
+        return stopped(request)
+
+    lease.claim = claiming
+
+    await shadow(
+        standby, lease, Primary(READY, handoff, stopped, probe_after_the_lost_claim), token
+    )
+
+    assert answers == [("not_ready", "taking over")] * 2
+    assert after_the_lost_claim == [(False, "standby", reason)]
+    assert (standby.standby, standby.taking_over, standby.failover_blocked) == (False, False, "")
+
+
+@pytest.mark.anyio
+async def test_cancelled_lease_claim_clears_taking_over(standby, handoff, lease, token):
+    in_claim, release_claim = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def claiming() -> bool:
+        loop.call_soon_threadsafe(in_claim.set)
+        release_claim.wait(2.0)
+        return False
+
+    def stopped(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("primary stopped", request=request)
+
+    lease.claim = claiming
+    task = asyncio.create_task(shadow(standby, lease, Primary(READY, handoff, stopped), token))
+    await asyncio.wait_for(in_claim.wait(), 2.0)
+    assert standby.taking_over is True
+    task.cancel()
+    release_claim.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert standby.taking_over is False
 
 
 @pytest.mark.parametrize(

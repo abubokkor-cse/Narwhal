@@ -304,6 +304,7 @@ class NarwhalRouter:
         self.control_wakeup = asyncio.Event()
         self.dispatcher = Dispatcher(self)
         self.monitor.on_capacity_change = self.dispatcher.notify
+        self.scheduler.on_availability_change = self.dispatcher.notify
         self.retry_budget = RetryBudget(cfg.serving.retry_budget, cfg.serving.retry_replenish)
         wait_scale = cfg.serving.queue_timeout_s or cfg.slo.ttft_s
         waits = slo_histogram(
@@ -519,6 +520,7 @@ class NarwhalRouter:
                     await asyncio.sleep(wait)
                 finally:
                     availability.switching.discard(iid)
+                    self.dispatcher.notify()
                 if stopped := self._switch_stopped(iid, instance, role):
                     log.warning("role switch of %s to %s stopped: %s", iid, role.value, stopped)
                     return
@@ -621,6 +623,7 @@ class NarwhalRouter:
         finally:
             self.scheduler.availability.switching.discard(iid)
             self.scheduler.refresh_floor_state()
+            self.dispatcher.notify()
         return None
 
     def stale_handoff(self, producer: str, consumer: str) -> bool:

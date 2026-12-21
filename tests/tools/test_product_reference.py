@@ -97,6 +97,7 @@ def toy() -> EngineBackend:
         name="toy",
         label="Toy",
         tested_image="toy:1@sha256:00",
+        tested_tensor_parallel=(1, 2),
         launch_defaults=(("TOY_A", "1"), ("TOY_B", "2")),
         context_shortfall=3,
     )
@@ -158,7 +159,8 @@ def test_backend_tables_mark_what_each_backend_supports(toy):
     assert "| Cache capture | Captures the cache layout of a serving engine. | No | Yes |" in tables
     assert "| `slot-file` | `toy` | Yes | sequential, staged | router |" in tables
     assert (
-        "| `toy` | Toy | `slot-file` | 3 | | `toy:1@sha256:00` | `TOY_A=1`<br>`TOY_B=2` |" in tables
+        "| `toy` | Toy | `slot-file` | 3 | | `toy:1@sha256:00` | 1, 2 | "
+        "`TOY_A=1`<br>`TOY_B=2` |" in tables
     )
     assert "| --- | --- | --- | :---: | :---: | --- | --- |" in tables
 
@@ -302,6 +304,7 @@ def test_backend_page_shows_every_backend_and_field():
         "context_shortfall",
         "decode_repeats",
         "tested_image",
+        "tested_tensor_parallel",
         "launch_defaults",
         "api_key_reason",
         "media_domains",

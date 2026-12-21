@@ -923,7 +923,7 @@ async def test_a_failed_decode_journals_its_leg(build, connect, make_config, eng
 @pytest.mark.parametrize(
     ("lent_tokens", "reply", "status"),
     [
-        pytest.param(3000, "late", 200, id="waits-for-its-lent-prefill"),
+        pytest.param(20000, "late", 200, id="waits-for-its-lent-prefill"),
         pytest.param(0, "late", 504, id="nothing-lent"),
         pytest.param(1000, "hang", 504, id="stuck-past-its-lent-prefill"),
     ],
@@ -934,12 +934,12 @@ async def test_decode_leg_waits_for_lent_prefill(
     app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.05))
     client = await connect(app)
     if lent_tokens:
-        # The nominal profile prefills 3,000 tokens in 0.31 s and 1,000 tokens in 0.11 s.
+        # The nominal profile prefills 20,000 tokens in about 2 s and 1,000 tokens in 0.11 s.
         lent = Request("lent", lent_tokens, Phase.PREFILL, borrowed=True)
         app.state.router.monitor.dispatched("d0", lent)
     if reply == "late":
         late = asyncio.Event()
-        asyncio.get_running_loop().call_later(0.15, late.set)
+        asyncio.get_running_loop().call_later(0.6, late.set)
         engines.queue("d0", late)
     else:
         engines.queue("d0", reply)
@@ -971,7 +971,7 @@ async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
     status,
     past_limit,
 ):
-    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.1))
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
     client = await connect(app)
     monitor = app.state.router.monitor
     loop = asyncio.get_running_loop()
@@ -986,12 +986,12 @@ async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
     def started(iid, rid, *args, **kwargs):
         # Time the engine's other requests and its late reply from the leg's own start.
         leg_started(iid, rid, *args, **kwargs)
-        loop.call_later(0.2, late.set)
+        loop.call_later(1.0, late.set)
         if busy:
-            for at in (0.05, 0.1, 0.15):
+            for at in (0.1, 0.3, 0.5, 0.7, 0.9):
                 loop.call_later(at, monitor.output_token, "d0", "busy")
         if overtaken:
-            loop.call_later(0.05, later_leg_streams)
+            loop.call_later(0.1, later_leg_streams)
 
     monkeypatch.setattr(monitor, "leg_started", started)
     if busy:
@@ -1024,9 +1024,9 @@ def _predictive(make_config, **fields):
 @pytest.mark.parametrize(
     ("seat_wait_s", "reply_s", "status"),
     [
-        pytest.param(0.3, 0.15, 200, id="within-the-priced-wait"),
-        pytest.param(0.0, 0.15, 504, id="no-priced-wait"),
-        pytest.param(0.1, 0.4, 504, id="past-the-priced-wait"),
+        pytest.param(2.0, 0.6, 200, id="within-the-priced-wait"),
+        pytest.param(0.0, 0.6, 504, id="no-priced-wait"),
+        pytest.param(0.1, 0.8, 504, id="past-the-priced-wait"),
     ],
 )
 async def test_decode_leg_waits_for_priced_seat(
@@ -1054,9 +1054,10 @@ async def test_slot_headroom_extends_first_token_limit(
     app = build(_predictive(make_config, max_attempts=1))
     client = await connect(app)
     for _ in range(samples):
-        app.state.router.scheduler.slot_headroom.note(0.2)
+        app.state.router.scheduler.slot_headroom.note(1.0)
+    # The leg's limit is 0.15 s, or 1.15 s with the headroom, and the reply comes at 0.65 s.
     late = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.25, late.set)
+    asyncio.get_running_loop().call_later(0.65, late.set)
     engines.queue("d0", late)
 
     response = await client.post("/v1/completions", json=PROMPT)

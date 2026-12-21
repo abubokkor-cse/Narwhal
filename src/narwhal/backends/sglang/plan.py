@@ -41,6 +41,8 @@ MAX_RUNNING_REQUESTS = 256
 KV_CACHE_DTYPES = ("auto", "fp8_e4m3")
 BOOTSTRAP_TIMEOUT_S = 30
 NCCL_PORT_FLAG = "--nccl-port"
+ALLREDUCE_FUSION_BACKEND = "--flashinfer-allreduce-fusion-backend"
+DISABLE_ALLREDUCE_FUSION = "--enforce-disable-flashinfer-allreduce-fusion"
 VALUE_OPTIONS = {
     "--mem-fraction-static",
     "--chunked-prefill-size",
@@ -55,6 +57,7 @@ VALUE_OPTIONS = {
     "--mamba-radix-cache-strategy",
     "--decode-attention-backend",
     "--prefill-attention-backend",
+    ALLREDUCE_FUSION_BACKEND,
     NCCL_PORT_FLAG,
 }
 FLAG_OPTIONS = {
@@ -63,6 +66,7 @@ FLAG_OPTIONS = {
     "--disable-prefill-cuda-graph",
     "--enable-mixed-chunk",
     "--disable-overlap-schedule",
+    DISABLE_ALLREDUCE_FUSION,
 }
 INTRA_HOST_ENV = {
     "MOONCAKE_PROTOCOL": "nvlink_intra",
@@ -81,7 +85,17 @@ MANAGED_ENV = {
     "NARWHAL_SGLANG_BOOTSTRAP_PORT",
     "NARWHAL_SGLANG_API_KEY",
 }
-ENV_PREFIXES = ("SGLANG_", "MOONCAKE_", "MC_", "UCX_", "NIXL_", "NCCL_", "PYTORCH_", "SAFETENSORS_")
+ENV_PREFIXES = (
+    "SGLANG_",
+    "MOONCAKE_",
+    "MC_",
+    "UCX_",
+    "NIXL_",
+    "NCCL_",
+    "PYTORCH_",
+    "TORCH_SYMM_MEM_",
+    "SAFETENSORS_",
+)
 SETTINGS = LaunchSettings(
     entrypoint=("-m", "launch_engine", "serve"),
     model_flag="--model-path",
@@ -143,6 +157,11 @@ def validate_runtime(runtime: dict) -> None:
     )
     if repeated:
         raise ValueError(f"runtime.extra_args repeats {', '.join(repeated)}")
+    if ALLREDUCE_FUSION_BACKEND in args and DISABLE_ALLREDUCE_FUSION in args:
+        raise ValueError(
+            f"runtime.extra_args sets both {ALLREDUCE_FUSION_BACKEND} and "
+            f"{DISABLE_ALLREDUCE_FUSION}"
+        )
     check_page_size(args, count(runtime, SETTINGS, "block_size") or PAGE_SIZE)
     nccl = option(args, NCCL_PORT_FLAG)
     if nccl is not None and not (nccl.isdecimal() and 1 <= int(nccl) <= 65535):

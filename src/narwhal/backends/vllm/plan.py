@@ -56,11 +56,13 @@ ENV_PREFIXES = (
     "VLLM_",
     "UCX_",
     "NIXL_",
+    "NCCL_",
     "ROCM_",
     "HIP_",
     "HSA_",
     "AITER_",
     "PYTORCH_",
+    "TORCH_SYMM_MEM_",
     "SAFETENSORS_",
 )
 GGUF_PLUGIN_PINS = ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256")

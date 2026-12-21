@@ -58,6 +58,24 @@ def test_validate_runtime_accepts_every_documented_field(runtime, name):
     validate(name, runtime(name, **FULL[name]))
 
 
+@pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
+def test_validate_runtime_accepts_tensor_parallel_settings(runtime, name):
+    # A host whose CUDA multicast setup hangs needs both switches for tensor-parallel engines.
+    environment = {"NCCL_NVLS_ENABLE": "0", "TORCH_SYMM_MEM_DISABLE_MULTICAST": "1"}
+    validate(name, runtime(name, environment=environment))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--flashinfer-allreduce-fusion-backend", "trtllm"],
+        ["--enforce-disable-flashinfer-allreduce-fusion"],
+    ],
+)
+def test_sglang_validate_runtime_accepts_allreduce_fusion_options(runtime, args):
+    validate("sglang", runtime("sglang", extra_args=args))
+
+
 @pytest.mark.parametrize(
     ("fields", "problem"),
     [
@@ -73,6 +91,7 @@ def test_validate_runtime_accepts_every_documented_field(runtime, name):
         pytest.param({"extra_args": ["--unknown"]}, "--unknown", id="unknown-option"),
         pytest.param({"extra_args": "--x"}, "extra_args", id="args-not-list"),
         pytest.param({"environment": {"OTHER_VAR": "1"}}, "OTHER_VAR", id="foreign-variable"),
+        pytest.param({"environment": {"TORCH_HOME": "/x"}}, "TORCH_HOME", id="torch-variable"),
         pytest.param({"environment": {"UCX_TLS": "rc"}}, "UCX_TLS", id="managed-variable"),
         pytest.param({"environment": {"UCX_X": "a\nb"}}, "UCX_X", id="multiline-value"),
     ],
@@ -200,6 +219,12 @@ MAMBA = "--mamba-radix-cache-strategy"
                      "no_buffer needs runtime.block_size 1", id="no-buffer-page"),
         pytest.param({"max_sequences": 257}, "from 1 to 256", id="max-requests"),
         pytest.param({"extra_args": ["--enable-mixed-chunk"] * 2}, "repeats", id="repeated-flag"),
+        pytest.param({"extra_args": ["--flashinfer-allreduce-fusion-backend"]},
+                     "--flashinfer-allreduce-fusion-backend", id="allreduce-fusion-no-value"),
+        pytest.param({"extra_args": ["--flashinfer-allreduce-fusion-backend", "trtllm",
+                                     "--enforce-disable-flashinfer-allreduce-fusion"]},
+                     "sets both --flashinfer-allreduce-fusion-backend",
+                     id="allreduce-fusion-conflict"),
         pytest.param({"environment": {"SGLANG_HOST_IP": "h"}}, "SGLANG_HOST_IP", id="managed"),
     ],
 )  # fmt: skip

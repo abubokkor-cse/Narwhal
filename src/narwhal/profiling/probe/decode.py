@@ -81,8 +81,14 @@ async def _one_decode_stream(
                     if event.malformed:
                         raise RuntimeError("decode probe returned malformed SSE")
                     obj = event.data
-                    if obj is None or obj.get("error"):
-                        detail = str(obj.get("error"))[:200] if obj is not None else "no data"
+                    error = obj.get("error") if obj is not None else None
+                    if obj is None or error:
+                        text = (
+                            error.get("message")
+                            if isinstance(error, dict) and error.get("message")
+                            else error
+                        )
+                        detail = str(text)[:300] if obj is not None else "no data"
                         raise DecodeEngineError(
                             f"decode probe returned an error on {url}: {detail}"
                         )
