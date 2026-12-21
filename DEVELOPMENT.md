@@ -72,7 +72,7 @@ Live tests run on GPUs. Each `test:` label defines the minimum setup and pass cr
 | Label | Changed paths | Minimum setup | Pass criterion |
 | --- | --- | --- | --- |
 | No label | Only Markdown files or files in `docs/` | No GPU | `make check` passes |
-| `test: CPU only` | `serving/`, `observability/`, and paths outside `src/`, `deploy/`, and `Dockerfile` | No GPU | `make check` passes |
+| `test: CPU only` | `serving/`, `observability/`, `redaction.py`, `command_results.py`, `cli_support.py`, and paths outside `src/`, `deploy/`, and `Dockerfile` | No GPU | `make check` passes |
 | `test: local fleet on 1 GPU` | `dev/` | One GPU | A local fleet completes a request |
 | `test: role switch under load` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with zero failed requests |
 | `test: deploy and split requests` | `deploy/`, `Dockerfile`, and other paths in `src/` | Two engines per backend, on SSH hosts or Kubernetes | A fresh deployment passes its checks and returns valid output for split requests |

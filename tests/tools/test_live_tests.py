@@ -30,6 +30,9 @@ from tools.maintenance.live_tests import (
         ("src/README.md", set()),
         ("src/narwhal/serving/execution.py", set()),
         ("src/narwhal/observability/journal.py", set()),
+        ("src/narwhal/redaction.py", set()),
+        ("src/narwhal/command_results.py", set()),
+        ("src/narwhal/cli_support.py", set()),
         ("src/narwhal/dev/template.py", {"test: local fleet on 1 GPU"}),
         ("src/narwhal/backends/vllm/check.py", {"test: deploy and split requests"}),
         ("src/narwhal/new_package/module.py", {"test: deploy and split requests"}),
@@ -47,6 +50,26 @@ def test_a_change_to_several_packages_needs_each_live_test():
     names = ["src/narwhal/dev/template.py", "src/narwhal/backends/vllm/check.py", "CHANGELOG.md"]
 
     assert needed(names) == {"test: local fleet on 1 GPU", "test: deploy and split requests"}
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        "src/narwhal/redaction.py",
+        "src/narwhal/command_results.py",
+        "src/narwhal/cli_support.py",
+    ],
+)
+@pytest.mark.parametrize(
+    ("other", "expected_add"),
+    [
+        ("src/narwhal/deployment/deploy.py", {"test: deploy and split requests"}),
+        ("src/narwhal/backends/vllm/runtime.py", {"test: deploy and split requests", "vLLM"}),
+    ],
+)
+def test_leaf_module_combined_with_fleet_code_still_requires_fleet_test(leaf, other, expected_add):
+    assert label_changes(set(), [leaf]) == ({"test: CPU only"}, set())
+    assert label_changes(set(), [leaf, other]) == (expected_add, set())
 
 
 def test_a_file_moved_out_of_a_package_counts_for_that_package():
