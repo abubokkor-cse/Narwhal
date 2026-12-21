@@ -90,16 +90,55 @@ def measured_records(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
                 yield line, row
 
 
+def _percentiles(samples: list[float]) -> dict[str, float | None]:
+    if not samples:
+        return {"p50": None, "p95": None, "p99": None}
+    ordered = sorted(samples)
+
+    def pick(q: float) -> float:
+        idx = max(0, math.ceil(q * len(ordered)) - 1)
+        return ordered[idx]
+
+    return {"p50": pick(0.50), "p95": pick(0.95), "p99": pick(0.99)}
+
+
 def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) -> dict[str, Any]:
     """Share of a trace's offered requests served within the SLO at one point."""
     recorded = passed = completed = timed = 0
+    ttft_samples: list[float] = []
+    tpot_samples: list[float] = []
+    misses: dict[str, int] = {
+        "ttft_exceeded": 0,
+        "tpot_exceeded": 0,
+        "both_exceeded": 0,
+        "unrecorded": 0,
+    }
     for line, row in measured_records(path):
         try:
             recorded += 1
-            if client_row(dict(row))["outcome"] == "completed":
-                completed += 1
-                timed += _seconds(row["metrics"], "time_to_first_token") is not None
-            passed += within_slo(row, ttft_s, tpot_s)
+            outcome = client_row(dict(row))["outcome"]
+            if outcome != "completed":
+                misses[outcome] = misses.get(outcome, 0) + 1
+                continue
+            completed += 1
+            metrics = row["metrics"]
+            ttft = _seconds(metrics, "time_to_first_token")
+            tpot = _seconds(metrics, "inter_token_latency")
+            if ttft is not None:
+                timed += 1
+                ttft_samples.append(ttft)
+            if tpot is not None:
+                tpot_samples.append(tpot)
+            ttft_ok = ttft is not None and ttft <= ttft_s
+            tpot_ok = tpot <= tpot_s if tpot is not None else _tokens(metrics) == 1
+            if ttft_ok and tpot_ok:
+                passed += 1
+            elif not ttft_ok and not tpot_ok:
+                misses["both_exceeded"] += 1
+            elif not ttft_ok:
+                misses["ttft_exceeded"] += 1
+            else:
+                misses["tpot_exceeded"] += 1
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             raise ValueError(f"{path}:{line}: {exc}") from exc
     if recorded > offered:
@@ -108,6 +147,7 @@ def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) 
         raise ValueError(
             f"{path}: no completed record has time_to_first_token; run AIPerf with --streaming"
         )
+    misses["unrecorded"] = offered - recorded
     attainment = passed / offered
     return {
         "offered": offered,
@@ -115,6 +155,9 @@ def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) 
         "within_slo": passed,
         "attainment": attainment,
         "met": attainment >= share,
+        "misses": misses,
+        "ttft_s": _percentiles(ttft_samples),
+        "tpot_s": _percentiles(tpot_samples),
     }
 
 
