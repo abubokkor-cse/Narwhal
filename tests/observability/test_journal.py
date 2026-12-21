@@ -281,3 +281,38 @@ def test_restarts_keep_a_journal_within_its_limit(tmp_path):
         journal.write({"request": index, "pad": "x" * 100})
         journal.close()
         assert sum(file.stat().st_size for file in journal_files(path)) <= 8192
+
+
+def test_bounded_journal_drops_when_full_and_flush_close_finish(tmp_path, caplog):
+    path = tmp_path / "journal.jsonl"
+    journal = RunJournal(path, run="run-bounded", max_queued=3)
+    journal.open()
+    blocked = threading.Event()
+    started = threading.Event()
+    real_put = journal._put
+
+    def slow_put(line: str) -> None:
+        started.set()
+        blocked.wait()
+        real_put(line)
+
+    journal._put = slow_put
+    with caplog.at_level(logging.WARNING):
+        for index in range(10):
+            journal.write({"request": index})
+            if index == 0:
+                assert started.wait(timeout=1.0)
+        assert journal.dropped > 0
+        dropped = journal.dropped
+
+        flushed = threading.Event()
+        flusher = threading.Thread(target=lambda: (journal.flush(), flushed.set()))
+        flusher.start()
+        blocked.set()
+        assert flushed.wait(timeout=1.0), "RunJournal.flush() timed out after queue overflow"
+        flusher.join(timeout=1.0)
+        journal.close()
+
+    warnings = [r.getMessage() for r in caplog.records if "dropped" in r.getMessage()]
+    assert len(warnings) == 1
+    assert str(dropped) in warnings[0]

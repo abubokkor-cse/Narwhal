@@ -55,3 +55,29 @@ def test_stop_gives_the_loggers_their_handlers_back_and_runs_once():
 
     assert logger.handlers == [target]
     assert target.messages == ["after stop"]
+
+
+def test_bounded_log_writer_drops_when_full_and_stop_does_not_deadlock():
+    logger = logging.getLogger("narwhal.test.bounded")
+    logger.propagate = False
+    target = BlockedHandler()
+    logger.handlers = [target]
+    writer = defer_handlers([logger], max_queued=3)
+
+    # First record blocks inside emit(); next 3 fill the queue; rest are dropped.
+    for i in range(10):
+        logger.warning("msg %d", i)
+
+    assert writer.dropped > 0
+    dropped = writer.dropped
+
+    stop_done = threading.Event()
+    stopper = threading.Thread(target=lambda: (writer.stop(), stop_done.set()))
+    stopper.start()
+    target.writable.set()
+    assert stop_done.wait(timeout=1.0), "LogWriter.stop() timed out after queue overflow"
+    stopper.join(timeout=1.0)
+
+    warning_msgs = [m for m in target.messages if "dropped" in m]
+    assert len(warning_msgs) == 1
+    assert str(dropped) in warning_msgs[0]
