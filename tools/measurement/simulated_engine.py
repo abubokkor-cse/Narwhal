@@ -577,15 +577,24 @@ class SimulatedEngine:
         prefill_s: float = 0.005,
         backend: str = "vllm",
         rooms: Rooms | None = None,
+        prefill_scale: float = 1.0,
+        decode_scale: float = 1.0,
+        fail_every: int = 0,
+        fail_status: int = 503,
     ) -> None:
         self.iid = iid
         self.wire = PROTOCOLS[backend]
         self.rooms = rooms
         self.transfers = 0
         self.transfer_seconds = 0.0
-        self.token_interval_s = token_interval_s
+        self.prefill_scale = prefill_scale
+        self.decode_scale = decode_scale
+        self.token_interval_s = token_interval_s * decode_scale
         self.frames_per_write = frames_per_write
-        self.prefill_s = prefill_s
+        self.prefill_s = prefill_s * prefill_scale
+        self.fail_every = fail_every
+        self.fail_status = fail_status
+        self._completion_requests = 0
         self.process_start_time_seconds = time.time()
         self.role = "prefill"
         self.late_ticks = 0
@@ -637,6 +646,14 @@ class SimulatedEngine:
                     }
                 ),
             )
+        if self.fail_every:
+            self._completion_requests += 1
+            if self._completion_requests % self.fail_every == 0:
+                return error(
+                    self.fail_status,
+                    f"injected failure on request {self._completion_requests}",
+                    "ServerError",
+                )
         refused = await self.wire.admit(self, payload)
         if refused is not None:
             return refused
@@ -962,15 +979,44 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="directory of saved slot files that engines in separate processes share. Applies to "
         "the llamacpp backend",
     )
+    options.add_argument(
+        "--prefill-scale",
+        type=float,
+        default=1.0,
+        help="multiplier for prefill delay (default: %(default)s)",
+    )
+    options.add_argument(
+        "--decode-scale",
+        type=float,
+        default=1.0,
+        help="multiplier for decode token interval (default: %(default)s)",
+    )
+    options.add_argument(
+        "--fail-every",
+        type=int,
+        default=0,
+        help="fail every Nth completion request when positive (default: %(default)s)",
+    )
+    options.add_argument(
+        "--fail-status",
+        type=int,
+        default=503,
+        help="HTTP status code for injected failures (default: %(default)s)",
+    )
     args = options.parse_args(argv)
     if not (
         0 < args.token_interval < math.inf
         and args.frames_per_write >= 1
         and 0 <= args.prefill_seconds < math.inf
+        and 0 < args.prefill_scale < math.inf
+        and 0 < args.decode_scale < math.inf
+        and args.fail_every >= 0
+        and 400 <= args.fail_status <= 599
     ):
         options.error(
-            "--token-interval must be positive and finite, --frames-per-write at least 1, "
-            "and --prefill-seconds nonnegative and finite"
+            "--token-interval, --prefill-scale, and --decode-scale must be positive and finite, "
+            "--frames-per-write at least 1, --prefill-seconds nonnegative and finite, "
+            "--fail-every nonnegative, and --fail-status between 400 and 599"
         )
     return args
 
@@ -983,6 +1029,10 @@ async def serve(args: argparse.Namespace) -> int:
         frames_per_write=args.frames_per_write,
         prefill_s=args.prefill_seconds,
         backend=args.backend,
+        prefill_scale=args.prefill_scale,
+        decode_scale=args.decode_scale,
+        fail_every=args.fail_every,
+        fail_status=args.fail_status,
     )
     if args.state_dir is not None and isinstance(engine.wire, LlamacppWire):
         engine.wire.directory = args.state_dir
