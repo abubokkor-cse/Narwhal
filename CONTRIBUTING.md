@@ -22,6 +22,14 @@ make docs-setup
 
 To use another interpreter, pass `PYTHON=<interpreter>` to `make setup`.
 
+### Contributing without a GPU
+
+You can contribute to Narwhal with no GPU hardware:
+
+- **Find starter tasks:** filter open issues by `good first issue` together with either `test: CPU only` or `documentation`.
+- **CPU-only paths:** changes under `src/narwhal/serving/`, `src/narwhal/observability/`, `tools/`, `tests/`, and `docs/` do not require GPU tests.
+- **Fast local checks:** run targeted tests with `make test TEST_ARGS='tests/tools'`, verify documentation changes with `make links docs-lint docs-build`, and optionally run a two-engine CPU `llama.cpp` check with `make local-e2e`.
+
 ## Guides
 
 | Guide | What it covers |
