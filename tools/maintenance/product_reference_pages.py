@@ -163,8 +163,8 @@ ROLE_MODELS = (
 
 BACKEND_RELEASE = (
     "The release manifest lists the tested image of each backend. On Kubernetes it is the "
-    "default of `spec.engines.image`. Narwhal tests each release at the **Tested tensor-parallel "
-    "sizes**, on one node with eight GPUs. `narwhal deploy plan` refuses a fleet whose engines "
+    "default of `spec.engines.image`. Narwhal tests each release at the Tested tensor-parallel "
+    "sizes, on one node with eight GPUs. `narwhal deploy plan` refuses a fleet whose engines "
     "differ in GPU count or tensor-parallel size. "
     "`deploy init` writes each launch default into "
     "`spec.engines.launch`. For first-token calibration, the maximum input length is the model "
