@@ -378,9 +378,9 @@ class GlobalScheduler:
         lends = self.prefill_on_decode and inst.role is Role.DECODE
         return self.cost(request, inst, warm=not lends)[1]
 
-    def role_placeable(self, role: Role) -> bool:
+    def role_placeable(self, role: Role, *, switching: bool = False) -> bool:
         """Whether a live engine can take work for a role."""
-        return bool(self.role_pool(role, self.live_instances()))
+        return bool(self.role_pool(role, self.live_instances(switching=switching)))
 
     def prefill_ready_s(self, request: Request, inst: Instance) -> float:
         """Seconds until an engine would finish the prefill of a request."""

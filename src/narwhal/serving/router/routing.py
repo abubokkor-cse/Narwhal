@@ -519,6 +519,7 @@ class NarwhalRouter:
                     await asyncio.sleep(wait)
                 finally:
                     availability.switching.discard(iid)
+                    self.dispatcher.notify()
                 if stopped := self._switch_stopped(iid, instance, role):
                     log.warning("role switch of %s to %s stopped: %s", iid, role.value, stopped)
                     return
@@ -621,6 +622,7 @@ class NarwhalRouter:
         finally:
             self.scheduler.availability.switching.discard(iid)
             self.scheduler.refresh_floor_state()
+            self.dispatcher.notify()
         return None
 
     def stale_handoff(self, producer: str, consumer: str) -> bool:

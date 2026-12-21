@@ -459,12 +459,13 @@ async def _prepare_once(
     hold = placement_hold(router, Phase.PREFILL)
     if hold:
         raise RouterHeld(hold)
+    queued = bool(router.cfg.serving.queue_capacity)
     for role in (Role.PREFILL,) if req.single_leg else (Role.PREFILL, Role.DECODE):
-        if not router.scheduler.role_placeable(role):
+        if not router.scheduler.role_placeable(role, switching=queued):
             raise NoEngine(f"no schedulable engines for the {role.value} role")
         failed = state.failed_engines[role.value]
         if failed and not router.scheduler.role_pool(
-            role, router.scheduler.live_instances(exclude=failed)
+            role, router.scheduler.live_instances(exclude=failed, switching=queued)
         ):
             raise NoEngine(f"no {role.value} engine remains after failed attempts")
     retry = state.attempts > 0

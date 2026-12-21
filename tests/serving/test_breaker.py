@@ -412,6 +412,69 @@ async def test_the_only_decode_engine_keeps_serving_while_an_ejected_engine_wait
     assert router.transfer_refresh.held is None
 
 
+async def test_the_only_decode_engine_keeps_serving_after_a_peer_moves_to_prefill(sglang, engines):
+    client, router = await sglang(SPARE_PREFILL)
+    await probe_then_restart_role(router, engines, ["d0"])
+    router.monitor.instances["d0"].decode["r1"] = Request("r1", 8)
+
+    refresh_consumers(router)
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert (router.transfer_refresh.held, response.status_code) == (None, 200)
+    assert [host for host, path, _ in engines.requests if path == "/v1/completions"] == ["p0", "d0"]
+
+
+@pytest.mark.parametrize("role", [Role.DECODE, Role.PREFILL], ids=["decode", "prefill"])
+async def test_a_queued_request_waits_for_an_idle_sole_role_switch_to_finish(sglang, engines, role):
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
+    client, router = await sglang({"p0": "prefill", "d0": "decode"}, serving=serving)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def switch_transport(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/pd_role_switch":
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={"success": True})
+        return await engines.http(req)
+
+    router.lifecycle_transport = httpx.MockTransport(switch_transport)
+    iid = "d0" if role is Role.DECODE else "p0"
+    switch = asyncio.create_task(
+        router.refresh_transfer_state(iid) if role is Role.DECODE else router.switch_role(iid, role)
+    )
+    await started.wait()
+    request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await anyio.wait_all_tasks_blocked()
+    release.set()
+
+    response, error = await asyncio.wait_for(asyncio.gather(request, switch), 1.0)
+    assert (error, response.status_code) == (None, 200)
+
+
+async def test_an_unqueued_request_returns_503_during_an_idle_sole_decode_refresh(sglang, engines):
+    serving = ServingPolicy(queue_capacity=0)
+    client, router = await sglang({"p0": "prefill", "d0": "decode"}, serving=serving)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def switch_transport(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/pd_role_switch":
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={"success": True})
+        return await engines.http(req)
+
+    router.lifecycle_transport = httpx.MockTransport(switch_transport)
+    refresh = asyncio.create_task(router.refresh_transfer_state("d0"))
+    await started.wait()
+
+    response = await client.post("/v1/completions", json=PROMPT)
+    release.set()
+    await refresh
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "no_schedulable_engines"
+
+
 @pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted-earlier"])
 async def test_recovery_refreshes_the_old_path_of_the_ejected_engine(
     sglang, engines, recover, restarted
